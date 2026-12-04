@@ -27,6 +27,8 @@ export type HistogramParameters = {
     strokeWidth?: number,
     densityColor?: string,
     overlayColor?: string,
+    // Overlay bars dashed and nearly empty (e.g. data rejected by a Misfit filter: not fitted)
+    overlayDashed?: boolean,
     // Vertical lines at given x values (e.g. a misfit threshold)
     markers?: { value: number, color: string, label?: string }[],
     // Statistics box of the primary series (on by default); off when it would describe only part
@@ -344,9 +346,10 @@ export class Histogram {
                 .attr('width', d => Math.max(0, xScale(d.x1!) - xScale(d.x0!) - 1))
                 .attr('height', d => chartHeight - yScale(d.length))
                 .attr('fill', this.params.overlayColor!)
-                .attr('fill-opacity', 0.35)
+                .attr('fill-opacity', this.params.overlayDashed ? 0.12 : 0.35)
                 .attr('stroke', this.params.overlayColor!)
                 .attr('stroke-width', 1.5)
+                .attr('stroke-dasharray', this.params.overlayDashed ? '5 3' : null)
                 .style('pointer-events', 'none')
         }
 

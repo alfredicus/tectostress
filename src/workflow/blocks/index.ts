@@ -8,9 +8,9 @@ import { InversionBlock } from './inversionBlock';
 import { ResampleBlock } from './resampleBlock';
 import { AddTagsBlock } from './tagBlock';
 import { AggregateBlock } from './aggregateBlock';
-import { ReportBlock } from './reportBlock';
+import { CustomReportBlock, ReportBlock } from './reportBlock';
 import { ConditionalBlock, ExitLoopBlock } from './controlBlocks';
-import { DashboardBlock, VIEW_BLOCKS } from './viewBlocks';
+import { CompareBlock, DashboardBlock, VIEW_BLOCKS } from './viewBlocks';
 
 export function createDefaultRegistry(): BlockRegistry {
     const registry = new BlockRegistry()
@@ -22,9 +22,11 @@ export function createDefaultRegistry(): BlockRegistry {
         .register(AggregateBlock)
         .register(AddTagsBlock)
         .register(ReportBlock)
+        .register(CustomReportBlock)
         .register(ConditionalBlock)
         .register(ExitLoopBlock)
-        .register(DashboardBlock);
+        .register(DashboardBlock)
+        .register(CompareBlock);
     VIEW_BLOCKS.forEach(v => registry.register(v));
     return registry;
 }

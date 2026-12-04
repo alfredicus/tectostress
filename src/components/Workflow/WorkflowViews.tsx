@@ -118,20 +118,24 @@ function PopulationLegend({ payload, show }: { payload: DataPayload; show: ShowP
     );
 }
 
-/** Mohr diagram of exactly the data received, coloured by population when both are shown */
+/** Mohr diagram of exactly the data received, coloured by population when both are shown; data left out dashed */
 function MohrView({ payload, grouped }: { payload: InversionResultPayload; grouped: boolean }) {
-    const { data, groups } = useMemo(() => {
+    const { data, groups, dashed } = useMemo(() => {
         const entries = inversionData(payload);
         const groups = grouped ? new Map(entries.filter(e => e.population).map(e => [e.datum, e.population as string])) : undefined;
-        return { data: entries.map(e => e.datum), groups };
+        const dashed = new Set(entries.filter(e => e.leftOut).map(e => e.datum));
+        return { data: entries.map(e => e.datum), groups, dashed };
     }, [payload, grouped]);
-    return <InversionMohrComponent solution={payload.solution} data={data} groupByDatum={groups} groupStyles={grouped ? POPULATION_STYLE : undefined} />;
+    return <InversionMohrComponent solution={payload.solution} data={data} groupByDatum={groups} groupStyles={grouped ? POPULATION_STYLE : undefined} dashedData={dashed} />;
 }
 
 /** Short description of a payload, for blocks that are not views */
 export function PayloadSummary({ payload }: { payload: Payload }) {
     if (payload.type === 'Report') {
         return <div className="text-sm"><span className="font-medium">Report</span> · {payload.document.items.length} item(s)</div>;
+    }
+    if (payload.type === 'Figure') {
+        return <div className="text-sm"><span className="font-medium">Figure</span> · for a custom report</div>;
     }
     return (
         <div className="space-y-2">
@@ -152,8 +156,10 @@ const Sized: React.FC<{ height?: number; children: React.ReactNode }> = ({ heigh
  * One view block type rendering one payload. Returns null when the payload does not fit the view.
  * After a Misfit filter, `show` picks the population(s); both are distinguished (§14.4).
  */
-export function ViewRenderer({ viewType, payload: received, registry, show = 'both' }: {
+export function ViewRenderer({ viewType, payload: received, registry, show = 'both', auto = false }: {
     viewType: string; payload: DataPayload; registry: BlockRegistry; show?: ShowPopulation;
+    /** Draw without waiting for a click (comparisons, reports): e.g. the misfit landscape */
+    auto?: boolean;
 }) {
     const def = registry.get(viewType);
     if (!def) return null;
@@ -165,7 +171,7 @@ export function ViewRenderer({ viewType, payload: received, registry, show = 'bo
             </p>
         );
     }
-    const view = renderView(viewType, received, show);
+    const view = renderView(viewType, received, show, auto);
     return view && (
         <div>
             <PopulationLegend payload={received} show={show} />
@@ -174,7 +180,7 @@ export function ViewRenderer({ viewType, payload: received, registry, show = 'bo
     );
 }
 
-function renderView(viewType: string, received: DataPayload, show: ShowPopulation) {
+function renderView(viewType: string, received: DataPayload, show: ShowPopulation, auto = false) {
     const payload = selectPopulation(received, show);
     const c = classification(payload);
     // Both populations present and shown: each view distinguishes them
@@ -207,11 +213,19 @@ function renderView(viewType: string, received: DataPayload, show: ShowPopulatio
         case 'view.misfit-histogram': {
             const predicted = rowsOf(payload.files).filter(r => typeof r.misfit_angle === 'number' && Number.isFinite(r.misfit_angle));
             const misfits = predicted.map(r => ({ category: r.misfit_category ?? 'Other', angle: r.misfit_angle as number }));
+            // After a Misfit filter: kept / rejected. After an inversion fitting only its best data:
+            // fitted / not fitted. Either way the second population is drawn in dashed bins
+            const notFitted = predicted.some(r => r.misfit_fitted === false);
             const populations = c.classified ? {
                 kept: predicted.filter(r => populationOf(r) === 'kept').map(r => r.misfit_angle as number),
                 rejected: predicted.filter(r => populationOf(r) === 'rejected').map(r => r.misfit_angle as number),
                 threshold: c.threshold,
                 style: POPULATION_STYLE,
+            } : notFitted ? {
+                kept: predicted.filter(r => r.misfit_fitted !== false).map(r => r.misfit_angle as number),
+                rejected: predicted.filter(r => r.misfit_fitted === false).map(r => r.misfit_angle as number),
+                threshold: undefined,
+                style: { kept: { ...POPULATION_STYLE.kept, label: 'Fitted' }, rejected: { ...POPULATION_STYLE.rejected, label: 'Not fitted' } },
             } : undefined;
             return misfits.length
                 ? <MisfitHistogramComponent key={key} misfits={misfits} totalData={countRows(payload.files)} populations={populations} />
@@ -223,7 +237,7 @@ function renderView(viewType: string, received: DataPayload, show: ShowPopulatio
                 : null;
         case 'view.landscape':
             return <ParameterSpaceLandscapeComponent key={key} data={payload.run.data} engine={payload.run.engine}
-                solution={payload.solution} misfitCriterion={payload.solution.misfitCriterion ?? 'ANGLE'} />;
+                solution={payload.solution} misfitCriterion={payload.solution.misfitCriterion ?? 'ANGLE'} autoCompute={auto} />;
         case 'view.mcmc-stats':
             return <MCMCStatsComponent key={key} files={[...payload.files, payload.resultsFile]} inline={true} />;
     }

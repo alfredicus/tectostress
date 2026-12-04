@@ -10,13 +10,14 @@ import { InversionRun } from '../inversion/InversionService';
 // PAYLOADS (what an arrow carries, §4.2)
 // ============================================================================
 
-export type PayloadType = 'Dataset' | 'InversionResult' | 'Report';
+export type PayloadType = 'Dataset' | 'InversionResult' | 'Report' | 'Figure';
 
 /** Direct supertype of each payload type: an InversionResult *is a* Dataset. */
 const SUPERTYPE: Record<PayloadType, PayloadType | null> = {
     Dataset: null,
     InversionResult: 'Dataset',
     Report: null,
+    Figure: null,
 };
 
 /** True when a value of type `type` can be used where `expected` is required. */
@@ -112,6 +113,45 @@ export interface ReportDocument {
     includeProvenance: boolean;
     items: ReportItem[];
     warnings: string[];
+    /** Custom report (§18): introduction and one section per figure, in order */
+    introduction?: string;
+    sections?: ReportSection[];
+}
+
+/** One figure of a custom report (§18) */
+export interface ReportSection {
+    /** Block (run id) of the view drawing it */
+    viewNodeId: string;
+    viewType: string;
+    title: string;
+    note?: string;
+    /** Kept / rejected / both, as the view shows it */
+    show: string;
+    source: DataPayload;
+    /** Views drawing several values together (Compare results) */
+    sources?: DataPayload[];
+    /** Names of the blocks that produced them, in the same order */
+    sourceLabels?: string[];
+    /** Compare results: the visualizations chosen on the view, in order */
+    items?: string[];
+    /** Compare results: settings of each visualization ({ [item]: { key: value } }) */
+    itemSettings?: Record<string, Record<string, boolean | number>>;
+    /** Compare results: the colour of each result (its Inversion's), in order */
+    sourceColors?: string[];
+    lineage: Provenance[];
+}
+
+/** What a view shows, to be put in a report (§18) */
+export interface FigurePayload {
+    type: 'Figure';
+    viewType: string;
+    /** Run id of the view block */
+    viewNodeId: string;
+    /** The value the view draws */
+    source: DataPayload;
+    /** Views drawing several values together (Compare results): all of them, in order */
+    sources?: DataPayload[];
+    provenance: Provenance;
 }
 
 export interface ReportPayload {
@@ -123,13 +163,17 @@ export interface ReportPayload {
 /** Payloads made of data rows */
 export type DataPayload = DatasetPayload | InversionResultPayload;
 
-export type Payload = DataPayload | ReportPayload;
+export type Payload = DataPayload | ReportPayload | FigurePayload;
+
+/** Data rows (measured data or an inversion result), not a report or a figure */
+export const isDataPayload = (p: Payload): p is DataPayload => p.type === 'Dataset' || p.type === 'InversionResult';
 
 /** A payload before the engine attaches its provenance */
 export type PayloadBody =
     | Omit<DatasetPayload, 'provenance'>
     | Omit<InversionResultPayload, 'provenance'>
-    | Omit<ReportPayload, 'provenance'>;
+    | Omit<ReportPayload, 'provenance'>
+    | Omit<FigurePayload, 'provenance'>;
 
 // ============================================================================
 // BLOCK DEFINITIONS (§4.3, §4.4, §5)
@@ -146,6 +190,11 @@ export interface PortDefinition {
     multiple?: boolean;
     /** Input ports only: an unconnected optional port does not block the block */
     optional?: boolean;
+    /**
+     * Output ports only: a secondary output (e.g. Fitted / Not fitted of an Inversion) becomes an
+     * output of a group only when it is connected outside the group, not as a "final result"
+     */
+    secondary?: boolean;
     /** Output ports only: the output has the type of the payload received on this input port */
     sameAs?: string;
     /**
@@ -289,10 +338,11 @@ export interface BlockDefinition {
     outputs: PortDefinition[];
     params: ParamDefinition[];
     /**
-     * When inactive, pass the payload received on `from` straight to `to` instead of stopping
-     * the branch (§4.5). Only declared where input and output types are compatible.
+     * When inactive, pass the payload received on `from` straight to `to` (one output, or
+     * several: e.g. every output of a Misfit filter) instead of stopping the branch (§4.5). Only
+     * declared where input and output types are compatible.
      */
-    bypass?: { from: string; to: string };
+    bypass?: { from: string; to: string | string[] };
     /**
      * The block hands its input over unchanged (with its provenance), and only has side effects
      * such as tagging. It is re-run every time and never cached, and changing its parameters

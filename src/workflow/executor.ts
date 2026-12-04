@@ -14,7 +14,7 @@ import { topologicalOrder, upstreamOf, validateWorkflow, ValidationIssue } from 
 import {
     BlockContext, BlockDefinition, CompositeDefinition, DataPayload, LogEntry, LogLevel, LoopIterationSummary,
     LoopSummary, NodeResult, Payload, PayloadBody, Provenance,
-    TaggedItem, Workflow, WorkflowEnvironment, WorkflowNode, WorkflowRunReport, isSubtypeOf,
+    TaggedItem, Workflow, WorkflowEnvironment, WorkflowNode, WorkflowRunReport, isSubtypeOf, isDataPayload,
 } from './types';
 
 // ============================================================================
@@ -314,7 +314,7 @@ async function runFlat(
             iterations.push({
                 iteration: it,
                 rowsIn: countRows(carried.files),
-                rowsOut: next && next.type !== 'Report' ? countRows(next.files) : undefined,
+                rowsOut: next && isDataPayload(next) ? countRows(next.files) : undefined,
                 misfit: inversion ? (inversion.solution.misfitCriterion === 'DOT' ? inversion.solution.misfit : inversion.solution.misfit * 180) : undefined,
                 misfitCriterion: inversion?.solution.misfitCriterion,
                 stressRatio: inversion?.solution.stressRatio,
@@ -322,11 +322,11 @@ async function runFlat(
             });
             if (collectOut) {
                 const c = report.nodes[collectOut.source.node]?.outputs[collectOut.source.port];
-                if (c && c.type !== 'Report') collected.push(c);
+                if (c && isDataPayload(c)) collected.push(c);
             }
 
             if (Object.values(report.nodes).some(r => r.exitLoop)) { stoppedBy = 'exit'; break; }
-            if (!next || next.type === 'Report') { stoppedBy = 'no-value'; break; }
+            if (!next || !isDataPayload(next)) { stoppedBy = 'no-value'; break; }
             carried = next;
         }
 
@@ -442,7 +442,7 @@ async function runFlat(
             result.status = 'inactive';
             const passed = def.bypass && !unavailable ? result.inputs[def.bypass.from]?.[0] : undefined;
             if (def.bypass && passed) {
-                result.outputs[def.bypass.to] = passed;
+                (Array.isArray(def.bypass.to) ? def.bypass.to : [def.bypass.to]).forEach(port => { result.outputs[port] = passed; });
                 result.bypassed = true;
             }
             emit(id);
@@ -466,8 +466,9 @@ async function runFlat(
             continue;
         }
 
-        // ---- Views: nothing to compute, the UI renders their inputs ----------------------
-        if (def.role === 'view') {
+        // ---- Views: nothing to compute, the UI renders their inputs (a view with a Figure
+        // output runs its execute, which only hands its input over, §18) ------------------
+        if (def.role === 'view' && !def.execute) {
             result.status = 'done';
             emit(id);
             continue;
@@ -516,8 +517,9 @@ async function runFlat(
             taggedBy.add(id);
         };
 
-        // Reports are cheap and depend on the whole run: never cached
-        const cacheable = !def.passThrough && def.role !== 'report';
+        // Reports are cheap and depend on the whole run: never cached. Views only hand their input
+        // over as a figure (§18): never cached either, so they run in a plan too, as before
+        const cacheable = !def.passThrough && def.role !== 'report' && def.role !== 'view';
         if (def.role === 'report' && dryRun) {
             result.status = previous?.nodes[id]?.key !== undefined ? 'stale' : 'idle';
             emit(id);

@@ -26,10 +26,10 @@ export interface InversionRequest {
     params: Record<string, number>;
     misfitCriterion: MisfitCriterion;
     /**
-     * Share of the data (best fitted, %) whose misfits make the minimised misfit; 100 or absent:
-     * all, the plain mean. Needs a stress library with SearchMethod.setMisfitKeepPercent.
+     * How many data (the best fitted) make the minimised misfit: a percentage or a number of data;
+     * absent, or all of them: the plain mean. Needs SearchMethod.setMisfitKeepPercent in the library.
      */
-    misfitKeepPercent?: number;
+    misfitKeep?: { value: number; unit: 'percent' | 'count' };
 }
 
 export interface InversionCallbacks {
@@ -151,17 +151,6 @@ export async function runInversion(
         .join('\n');
     log('info', 'Using parameters:', paramDetails);
 
-    const keepPercent = request.misfitKeepPercent ?? 100;
-    if (keepPercent < 100) {
-        const setter = (searchMethod as any).setMisfitKeepPercent;
-        if (typeof setter !== 'function') {
-            // Never invert all the data while saying otherwise
-            throw new Error(`Fitting only the best ${keepPercent} % of the data needs a newer stress library (SearchMethod.setMisfitKeepPercent). Use 100 %, or update the library.`);
-        }
-        setter.call(searchMethod, keepPercent);
-        log('info', `Misfit minimised over the best ${keepPercent} % of the data (the others are ignored by the search)`);
-    }
-
     if (callbacks.onSearchProgress) {
         searchMethod.addObserver(new SimulationObserver(callbacks.onSearchProgress));
     }
@@ -223,6 +212,24 @@ export async function runInversion(
     });
 
     log('info', `Data processing completed: ${stats.processed}/${stats.total} items processed successfully`);
+
+    // Fit only the best data (a percentage, or a number turned into the percentage the library
+    // takes: it keeps round(n·p/100) of the n data, here exactly the number asked for)
+    const keep = request.misfitKeep;
+    const n = stats.processed;
+    const keepPercent = !keep || !(keep.value > 0) ? 100
+        : keep.unit === 'count' ? Math.min(100, (keep.value / Math.max(1, n)) * 100) : Math.min(100, keep.value);
+    const keepCount = Math.max(1, Math.round((n * keepPercent) / 100));
+    if (keepPercent < 100 && keepCount < n) {
+        const setter = (searchMethod as any).setMisfitKeepPercent;
+        if (typeof setter !== 'function') {
+            // Never invert all the data while saying otherwise
+            throw new Error(`Fitting only the best ${keepCount} of the ${n} data needs a newer stress library (SearchMethod.setMisfitKeepPercent). Fit all the data, or update the library.`);
+        }
+        setter.call(searchMethod, keepPercent);
+        log('info', `Misfit minimised over the best ${keepCount} of the ${n} data (${keepPercent.toFixed(1)} %): the others are not fitted, the search ignores them`);
+    }
+    const trimmed = keepPercent < 100 && keepCount < n;
 
     if (stats.errors.length > 0) {
         log('warning', `${stats.errors.length} items were skipped due to errors`);
@@ -298,7 +305,7 @@ export async function runInversion(
         ...sol,
         elapsedMs,
         misfitCriterion,
-        ...(keepPercent < 100 ? { misfitKeepPercent: keepPercent } : {}),
+        ...(trimmed ? { misfitKeepPercent: keepPercent, misfitKeepCount: keepCount } : {}),
         mcmcStats,
         rotationMatrixW: sol.rotationMatrixW as number[][],
         analysis: {
@@ -450,7 +457,8 @@ export function buildResultsFile(
             { parameter: 'fit_percentage', value: (1 - solution.misfit) * 100, unit: '%' },
             { parameter: 'misfit_degrees', value: solution.misfit * 180 / Math.PI, unit: 'degrees' },
             ...(solution.misfitKeepPercent !== undefined
-                ? [{ parameter: 'misfit_over_best_percent', value: solution.misfitKeepPercent, unit: '%' }] : []),
+                ? [{ parameter: 'misfit_over_best_percent', value: solution.misfitKeepPercent, unit: '%' },
+                   { parameter: 'data_fitted', value: solution.misfitKeepCount ?? NaN, unit: '' }] : []),
             ...(solution.analysis ? [
                 { parameter: 'sigma1', value: solution.analysis.principalStresses.sigma1.value, unit: '' },
                 { parameter: 'sigma2', value: solution.analysis.principalStresses.sigma2.value, unit: '' },

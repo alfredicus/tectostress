@@ -40,9 +40,14 @@ function view(type: string, title: string, input: ViewInput, visualization: stri
         category: 'Views',
         role: 'view',
         inputs: [],
-        outputs: [],
+        // What it shows, for a custom report (§18)
+        outputs: [{ id: 'figure', label: 'Figure', type: 'Figure' }],
         visualization,
         params: [SHOW_PARAM, STATE_PARAM],
+        async execute(ctx) {
+            const source = block.inputs.flatMap(p => ctx.inputs[p.id] ?? [])[0];
+            return { outputs: { figure: { type: 'Figure', viewType: type, viewNodeId: ctx.nodeId, source } } };
+        },
     };
     switch (input) {
         case 'measured':
@@ -68,6 +73,36 @@ function view(type: string, title: string, input: ViewInput, visualization: stri
     }
     return block;
 }
+
+/**
+ * Compare results (§14.6): several inversion results drawn together on shared scales — table,
+ * angles between their axes, principal axes on one stereonet, misfits, Mohr diagrams.
+ */
+export const CompareBlock: BlockDefinition = {
+    type: 'view.compare',
+    version: 1,
+    title: 'Compare results',
+    description: 'Several inversion results side by side on the same scales: table, angles between σ1 and σ3 axes, axes on one stereonet, misfit histograms, Mohr diagrams',
+    category: 'Views',
+    role: 'view',
+    inputs: [{
+        id: 'in', label: 'Inversion results', type: 'InversionResult', multiple: true,
+        meaning: { InversionResult: 'One result per link (phases, subsets, methods…), one colour each' },
+    }],
+    outputs: [{ id: 'figure', label: 'Figure', type: 'Figure' }],
+    visualization: 'compare',
+    params: [
+        STATE_PARAM,
+        // Visualizations shown, in order (see COMPARE_ITEMS): edited in the side panel
+        { key: 'items', label: 'Visualizations', kind: 'object', scope: 'presentation', default: null },
+        // Settings of each visualization ({ [item]: { key: value } }, see COMPARE_SETTINGS): ⚙ in the side panel
+        { key: 'itemSettings', label: 'Settings of the visualizations', kind: 'object', scope: 'presentation', default: null },
+    ],
+    async execute(ctx) {
+        const sources = ctx.inputs.in ?? [];
+        return { outputs: { figure: { type: 'Figure', viewType: 'view.compare', viewNodeId: ctx.nodeId, source: sources[0], sources } } };
+    },
+};
 
 export const VIEW_BLOCKS: BlockDefinition[] = [
     // Measured data, or an inversion result whose predictions are shown too: two inputs

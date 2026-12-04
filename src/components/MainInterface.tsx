@@ -274,6 +274,8 @@ const MainInterfaceContent = () => {
     const workflow_name = "workflow";
     const field_name  = "field";
     const config_name = "config";
+    /** Tabs shown but switched off for now (kept in the code): the Inversion tab, replaced by workflows */
+    const disabled_tabs = [run_name];
 
     // Help navigation: when a component requests to open a specific doc
     const [helpRequestedDoc, setHelpRequestedDoc] = useState<string | undefined>(undefined);
@@ -395,11 +397,15 @@ const MainInterfaceContent = () => {
                     <div className={tabClasses}>
                         <nav className="flex -mb-px overflow-x-auto">
                             {/* Main tabs (left-aligned) */}
-                            {[data_name, field_name, run_name, workflow_name, doc_name].map((tab) => (
+                            {[data_name, workflow_name, field_name, doc_name, run_name].map((tab) => (
                                 <button
                                     key={tab}
                                     onClick={() => setActiveTab(tab)}
-                                    className={`py-2 px-4 font-medium transition-colors duration-200 whitespace-nowrap ${activeTab === tab
+                                    disabled={disabled_tabs.includes(tab)}
+                                    title={disabled_tabs.includes(tab) ? 'Not available for now: use the Workflow tab' : undefined}
+                                    className={`py-2 px-4 font-medium transition-colors duration-200 whitespace-nowrap ${disabled_tabs.includes(tab)
+                                        ? `cursor-not-allowed opacity-40 ${isDark ? 'text-gray-500' : 'text-gray-400'}`
+                                        : activeTab === tab
                                         ? `border-b-2 border-blue-500 ${isDark ? 'text-blue-400' : 'text-blue-600'}`
                                         : `${isDark ? 'text-gray-400 hover:text-gray-200' : 'text-gray-500 hover:text-gray-700'}`
                                         }`}

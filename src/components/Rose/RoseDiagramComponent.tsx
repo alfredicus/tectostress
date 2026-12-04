@@ -47,7 +47,8 @@ function getAvailableDataTypes(files: any[]): AvailableDataType[] {
             key: dataType,
             dataType: dataType,
             availableInFiles: fileIds,
-            enabled: false
+            // Every type plotted by default: untick one to leave it out
+            enabled: true
         });
     });
 
@@ -231,26 +232,18 @@ const RoseDiagramComponent: React.FC<BaseVisualizationProps<RoseCompState>> = ({
             fileData.forEach((row: any) => {
                 totalStats.total++;
 
-                // Filter by data type if any are enabled
-                if (enabledDataTypes.length !== 0) {
-                    const passesTypeFilter = enabledDataTypes.length === 0 ||
-                        enabledDataTypes.includes(row.type);
-
-                    if (passesTypeFilter) {
-                        const value = parseFloat(row[selectedColumn]);
-                        if (!isNaN(value)) {
-                            allData.push(value);
-                            totalStats.plotted++;
-                        } else {
-                            totalStats.errors++;
-                        }
-                        if (currentState.settings.showPredicted && row.misfit_angle != null) {
-                            const m = parseFloat(row.misfit_angle);
-                            if (!isNaN(m)) overlayData.push(m);
-                        }
-                    } else {
-                        totalStats.errors++;
-                    }
+                // Only the ticked data types (all of them by default); a row left out is not an error
+                if (!enabledDataTypes.includes(row.type)) return;
+                const value = parseFloat(row[selectedColumn]);
+                if (!isNaN(value)) {
+                    allData.push(value);
+                    totalStats.plotted++;
+                } else {
+                    totalStats.errors++;
+                }
+                if (currentState.settings.showPredicted && row.misfit_angle != null) {
+                    const m = parseFloat(row.misfit_angle);
+                    if (!isNaN(m)) overlayData.push(m);
                 }
 
             });

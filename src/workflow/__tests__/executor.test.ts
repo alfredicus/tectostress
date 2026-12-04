@@ -243,6 +243,23 @@ describe('inactive blocks, errors and partial runs', () => {
         expect(report.nodes['v'].inputs.data[0]).toBe(report.nodes['d'].outputs.out);
     });
 
+    test('a Misfit filter switched off filters nothing: every output gets the data, every branch runs', async () => {
+        const files = faultFiles();
+        const wf = workflow([
+            dataNode('d', files), node('i1', 'inversion', FAST_INVERSION),
+            { ...node('mf', 'misfit-filter', { threshold: 5 }, { active: false }), typeVersion: 2 },
+            node('i2', 'inversion', FAST_INVERSION), node('k', 'view.summary'), node('a', 'view.misfit-histogram'),
+        ], [edge('d', 'out', 'i1'), edge('i1', 'out', 'mf'), edge('mf', 'rejected', 'i2'), edge('mf', 'kept', 'k'), edge('mf', 'all', 'a')]);
+        const report = await runWorkflow(wf, createDefaultRegistry(), env(files));
+        const received = report.nodes['i1'].outputs.out;
+        expect(report.nodes['mf']).toMatchObject({ status: 'inactive', bypassed: true });
+        ['kept', 'rejected', 'all'].forEach(port => expect(report.nodes['mf'].outputs[port]).toBe(received));
+        expect(report.nodes['i2'].status).toBe('done');     // fed by Rejected: all the data
+        expect(report.nodes['i2'].inputs.in[0]).toBe(received);
+        expect(report.nodes['k'].status).toBe('done');
+        expect(report.nodes['a'].status).toBe('done');
+    });
+
     test('an inactive inversion stops its branch', async () => {
         const files = faultFiles();
         const wf = workflow(

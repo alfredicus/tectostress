@@ -21,6 +21,10 @@ const rowsOf = (payload: DataPayload): Record<string, any>[] =>
 export const populationOf = (row: Record<string, any>): Population | undefined =>
     row.misfit_class === 'kept' || row.misfit_class === 'rejected' ? row.misfit_class : undefined;
 
+/** A row left out of the fit: rejected by a Misfit filter, or not fitted by the inversion ("Data fitted") */
+export const isLeftOut = (row: Record<string, any>): boolean =>
+    row.misfit_class === 'rejected' || row.misfit_fitted === false;
+
 /** Whether the payload's rows were classified by a Misfit filter, and with which threshold */
 export function classification(payload: DataPayload): { classified: boolean; threshold?: number; counts: Record<Population, number> } {
     const counts: Record<Population, number> = { kept: 0, rejected: 0 };
@@ -47,12 +51,13 @@ export function selectPopulation<P extends DataPayload>(payload: P, show: ShowPo
  * The inversion data (library objects) of the rows a payload holds, each with its population.
  * A view of a subset (kept or rejected data) then draws exactly those data, not every datum of
  * the inversion. Rows without `_datum` (results made before it existed) fall back to every datum.
+ * `leftOut`: rejected by a Misfit filter or not fitted by the inversion ("Data fitted"), drawn dashed.
  */
-export function inversionData(payload: InversionResultPayload): { datum: any; population?: Population }[] {
+export function inversionData(payload: InversionResultPayload): { datum: any; population?: Population; leftOut: boolean }[] {
     const all = payload.run.data ?? [];
     const rows = rowsOf(payload);
-    if (!rows.some(r => typeof r._datum === 'number')) return all.map(datum => ({ datum }));
+    if (!rows.some(r => typeof r._datum === 'number')) return all.map(datum => ({ datum, leftOut: false }));
     return rows
         .filter(r => typeof r._datum === 'number' && all[r._datum])
-        .map(r => ({ datum: all[r._datum], population: populationOf(r) }));
+        .map(r => ({ datum: all[r._datum], population: populationOf(r), leftOut: isLeftOut(r) }));
 }

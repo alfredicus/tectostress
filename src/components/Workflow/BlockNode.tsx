@@ -19,6 +19,8 @@ export interface BlockNodeData extends Record<string, unknown> {
     outputTypes?: Record<string, FlowType>;
     /** While a link is being dragged: whether each input would accept it (§16.4) */
     connectable?: Record<string, boolean>;
+    /** Colour of an inversion: the same in Compare results (light background, band on the left) */
+    color?: string;
 }
 
 export type BlockFlowNode = Node<BlockNodeData, 'block'>;
@@ -127,7 +129,7 @@ function Ports({ ports, side, types, connectable, oneOf }: {
 }
 
 const BlockNode: React.FC<NodeProps<BlockFlowNode>> = ({ data, selected }) => {
-    const { node, def, result, note, outputTypes, connectable } = data;
+    const { node, def, result, note, outputTypes, connectable, color } = data;
     const category = blockCategory(def);
     const status: NodeStatus = !node.active ? 'inactive' : result?.status ?? 'idle';
     const style = STATUS_STYLE[status];
@@ -159,7 +161,10 @@ const BlockNode: React.FC<NodeProps<BlockFlowNode>> = ({ data, selected }) => {
                 ${def ? 'border-gray-300' : 'border-red-500'}
                 ${selected ? 'ring-2 ring-blue-400' : ''}
                 ${node.active ? '' : 'opacity-60 border-dashed'}`}
-            style={{ minHeight }}
+            style={color
+                ? { minHeight, background: `linear-gradient(${color}1f, ${color}1f), white`, boxShadow: `inset 5px 0 0 ${color}` }
+                : { minHeight }}
+            title={color ? 'The colour of this inversion in comparisons (change it in the side panel)' : undefined}
         >
             {def && <Ports ports={def.inputs} side="in" connectable={connectable} oneOf={def.oneOfInputs} />}
             {def && showInLabels && labelColumn(def.inputs, 'in')}

@@ -106,7 +106,15 @@ export const PREDEFINED_WORKFLOWS: WorkflowTemplate[] = [
     })(),
 ];
 
-/** A deep copy of a template's workflow, safe to edit */
+/**
+ * A deep copy of a template's workflow, safe to edit, every block at the current version of its
+ * definition (templates are written once; blocks evolve, e.g. Inversion v2)
+ */
 export function instantiateTemplate(template: WorkflowTemplate): Workflow {
-    return JSON.parse(JSON.stringify(template.workflow));
+    const wf: Workflow = JSON.parse(JSON.stringify(template.workflow));
+    const registry = createDefaultRegistry();
+    const current = (n: WorkflowNode) => { const v = registry.get(n.type)?.version; if (v !== undefined) n.typeVersion = v; };
+    wf.nodes.forEach(current);
+    wf.composites?.forEach(c => c.nodes.forEach(current));
+    return wf;
 }

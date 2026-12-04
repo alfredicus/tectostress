@@ -533,6 +533,8 @@ export function groupAsComposite(
     order.filter(id => inside.has(id) && !isSink(id)).forEach(id => {
         const def = registry.get(workflow.nodes.find(n => n.id === id)!.type)!;
         def.outputs.forEach(port => {
+            // Secondary outputs (Fitted / Not fitted) only when used outside: added above
+            if (port.secondary) return;
             const consumedInside = innerEdges.some(e => e.source === id && e.sourcePort === port.id && !isSink(e.target));
             if (!consumedInside) addOutput(id, port.id);
         });

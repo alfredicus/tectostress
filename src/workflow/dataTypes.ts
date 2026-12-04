@@ -30,6 +30,10 @@ export const DATA_TYPES: Record<PayloadType | 'any', DataTypeInfo> = {
         name: 'Report', plural: 'reports', color: '#64748b',
         meaning: 'A document gathering tagged results',
     },
+    Figure: {
+        name: 'Figure', plural: 'figures', color: '#db2777',
+        meaning: 'What a view shows, to be put in a custom report',
+    },
     any: {
         name: 'Any value', plural: 'any value', color: '#94a3b8',
         meaning: 'Passed on unchanged: takes the kind of what it receives',
@@ -49,6 +53,7 @@ type Accepting = Pick<PortDefinition, 'type' | 'exact'>;
  * contains measured data), unless it is `exact`.
  */
 export function acceptedTypes(port: Accepting): PayloadType[] {
+    if (port.type === 'Figure') return ['Figure'];
     if (port.type === 'any') return [...FLOW_TYPES];
     if (port.exact) return [port.type];
     return FLOW_TYPES.filter(t => isSubtypeOf(t, port.type as PayloadType));
@@ -56,6 +61,8 @@ export function acceptedTypes(port: Accepting): PayloadType[] {
 
 /** Whether a value of type `produced` may flow into `port` */
 export function portAccepts(port: Accepting, produced: FlowType): boolean {
+    // Figures go to reports only, and a report's figure input takes nothing else
+    if (produced === 'Figure' || port.type === 'Figure') return produced === 'Figure' && port.type === 'Figure';
     if (port.type === 'any' || produced === 'any' || produced === 'unknown') return true;
     if (produced === 'Report') return false;
     return acceptedTypes(port).includes(produced);

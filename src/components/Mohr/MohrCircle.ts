@@ -11,6 +11,8 @@ export type NormalVector = {
     n3: number
     color?: string
     label?: string
+    /** Drawn hollow with a dashed outline: a datum left out (rejected, not fitted) */
+    dashed?: boolean
 }
 
 /**
@@ -226,7 +228,7 @@ export class MohrCircle {
      * Add a new normal vector
      * @returns The ID of the newly added vector
      */
-    addNormalVector(n: [number, number, number], color?: string, label?: string): string {
+    addNormalVector(n: [number, number, number], color?: string, label?: string, dashed?: boolean): string {
         const [n1, n2, n3] = this.normalizeVector(n[0], n[1], n[2])
         const id = `vec_${this.nextVectorId_++}`
         const vectorColor = color || MohrCircle.VECTOR_COLORS[(this.normalVectors_.length) % MohrCircle.VECTOR_COLORS.length]
@@ -237,7 +239,8 @@ export class MohrCircle {
             n2,
             n3,
             color: vectorColor,
-            label: label || `n${this.normalVectors_.length + 1}`
+            label: label || `n${this.normalVectors_.length + 1}`,
+            dashed,
         })
         this.update()
         return id
@@ -284,11 +287,12 @@ export class MohrCircle {
     /**
      * Set all normal vectors at once (replaces existing vectors)
      */
-    setNormalVectors(vectors: Array<{ n: [number, number, number], color?: string, label?: string }>): void {
+    setNormalVectors(vectors: Array<{ n: [number, number, number], color?: string, label?: string, dashed?: boolean }>): void {
         this.normalVectors_ = []
         this.nextVectorId_ = 1
-        vectors.forEach(v => {
-            this.addNormalVector(v.n, v.color, v.label)
+        // Dashed (left-out) data first, so the others are drawn on top
+        ;[...vectors.filter(v => v.dashed), ...vectors.filter(v => !v.dashed)].forEach(v => {
+            this.addNormalVector(v.n, v.color, v.label, v.dashed)
         })
     }
 
@@ -367,7 +371,7 @@ export class MohrCircle {
     /**
      * Get stress points for all normal vectors
      */
-    getAllStressPoints(): Array<{ id: string, sigma_n: number, tau: number, color: string, label: string }> {
+    getAllStressPoints(): Array<{ id: string, sigma_n: number, tau: number, color: string, label: string, dashed: boolean }> {
         return this.normalVectors_.map(vector => {
             const { sigma_n, tau } = this.calculateStressPointForVector(vector)
             return {
@@ -375,7 +379,8 @@ export class MohrCircle {
                 sigma_n,
                 tau,
                 color: vector.color || '#8e44ad',
-                label: vector.label || vector.id
+                label: vector.label || vector.id,
+                dashed: !!vector.dashed,
             }
         })
     }
@@ -549,17 +554,18 @@ export class MohrCircle {
 
             stressPoints.forEach((point, index) => {
                 try {
-                    const { sigma_n, tau, color, label } = point
+                    const { sigma_n, tau, color, label, dashed } = point
 
                     if (isFinite(sigma_n) && isFinite(tau)) {
                         this.chartGroup_.append('circle')
                             .attr('cx', xScale(sigma_n))
                             .attr('cy', yScale(tau))
                             .attr('r', this.params.pointRadius ?? 5)
-                            .attr('fill', color)
-                            .attr('fill-opacity', this.params.pointOpacity ?? 1)
-                            .attr('stroke', 'white')
-                            .attr('stroke-width', 1)
+                            .attr('fill', dashed ? 'white' : color)
+                            .attr('fill-opacity', dashed ? 0.6 : (this.params.pointOpacity ?? 1))
+                            .attr('stroke', dashed ? color : 'white')
+                            .attr('stroke-width', dashed ? 1.3 : 1)
+                            .attr('stroke-dasharray', dashed ? '2.5,1.5' : null)
                             .on('mouseover', (event) => {
                                 const tooltip = d3.select('body').append('div')
                                     .attr('class', 'mohr-tooltip')

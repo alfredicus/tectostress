@@ -6,7 +6,12 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import StereonetComponent from '../Stereonet/StereonetComponent';
 import MisfitHistogramComponent from '../Histo/MisfitHistogramComponent';
-import { DataPayload, InversionResultPayload, Provenance, ReportDocument, ReportItem } from '../../workflow';
+import { DataPayload, InversionResultPayload, Provenance, ReportDocument, ReportItem, ReportSection } from '../../workflow';
+import { createDefaultRegistry } from '../../workflow/blocks';
+import { ViewRenderer } from './WorkflowViews';
+import { compareHtml, COMPARE_STYLE } from './compareFigures';
+import { compareItems, summarizeResult } from '../../workflow/compare';
+import { ShowPopulation } from '../../workflow/populations';
 import { countRows } from '../../workflow/blocks/datasetUtils';
 
 const esc = (v: unknown) => String(v ?? '')
@@ -155,8 +160,98 @@ figure { margin: 0; } figure svg { max-width: 100%; height: auto; } figcaption {
 code { font-size: .85em; word-break: break-all; }
 summary { cursor: pointer; font-weight: 600; margin: .5rem 0; }
 .item { page-break-inside: avoid; margin-bottom: 1.5rem; }
+.intro { font-size: 1.05em; }
+${COMPARE_STYLE}
+.figure { margin: .5rem 0; } .figure img, .figure svg { max-width: 100%; height: auto; }
 @media print { body { margin: 0; } details > summary { list-style: none; } .item { page-break-inside: auto; } }
 `;
+
+/**
+ * Any view drawn off-screen as the Workflow tab draws it, made static: controls removed, each
+ * canvas (the 3-D sphere) replaced by a picture of it.
+ */
+async function captureView(viewType: string, payload: DataPayload, show: string, drawingsOnly: boolean): Promise<string | null> {
+    // The misfit landscape is computed on the spot: give it time
+    const waitMs = viewType === 'view.landscape' ? 6000 : 1500;
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;left:-10000px;top:0;width:900px;overflow:hidden;';
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+        root.render(<ViewRenderer viewType={viewType} payload={payload} registry={createDefaultRegistry()} show={show as ShowPopulation} auto />);
+        await wait(waitMs);
+        const copy = host.cloneNode(true) as HTMLElement;
+        const originals = Array.from(host.querySelectorAll('canvas'));
+        Array.from(copy.querySelectorAll('canvas')).forEach((canvas, i) => {
+            try {
+                const img = document.createElement('img');
+                img.src = originals[i].toDataURL('image/png');
+                img.style.maxWidth = '100%';
+                canvas.replaceWith(img);
+            } catch { canvas.remove(); }
+        });
+        copy.querySelectorAll('button, input, select, textarea, [role="button"], details').forEach(e => e.remove());
+        copy.querySelectorAll('svg').forEach(s => s.setAttribute('xmlns', 'http://www.w3.org/2000/svg'));
+        // Drawing views (sphere, Mohr diagram…): the pictures only, not their settings panels
+        // (interface icons, class "lucide", are left out)
+        const drawings = (el: Element): string[] => {
+            const tag = el.tagName.toLowerCase();
+            if (tag === 'img') return [el.outerHTML];
+            if (tag === 'svg') return el.classList.contains('lucide') ? [] : [el.outerHTML];
+            return Array.from(el.children).flatMap(drawings);
+        };
+        const html = (drawingsOnly ? drawings(copy).join('') : copy.innerHTML).trim();
+        return html || null;
+    } finally {
+        root.unmount();
+        host.remove();
+    }
+}
+
+/** Views shown in a report by their drawings only (their panels are interactive settings) */
+const DRAWING_VIEWS = ['view.sphere', 'view.mohr', 'view.rose', 'view.histogram', 'view.landscape'];
+
+/** One view drawn for a report, as HTML (tables, SVG, or a picture of the 3-D sphere) */
+async function viewFigure(viewType: string, p: DataPayload, show: string): Promise<string | null> {
+    if (viewType === 'view.summary' && p.type === 'InversionResult') return inversionSummary(p);
+    if (viewType === 'view.stereonet') {
+        return captureSvg(<StereonetComponent files={p.files} width={560} height={560} autoEnable={true} />, '[id^="stereonet-"] svg');
+    }
+    if (viewType === 'view.misfit-histogram') {
+        const rows = p.files.flatMap(f => (f.content as any[]) ?? []);
+        const misfits = rows.filter(r => typeof r.misfit_angle === 'number')
+            .map(r => ({ category: r.misfit_category ?? 'Other', angle: r.misfit_angle as number }));
+        return misfits.length ? captureSvg(<MisfitHistogramComponent misfits={misfits} totalData={rows.length} />) : null;
+    }
+    return captureView(viewType, p, show, DRAWING_VIEWS.includes(viewType));
+}
+
+/** One section of a custom report (§18): title, note, the figure, provenance */
+async function sectionHtml(section: ReportSection, doc: ReportDocument, labelOf: (id: string) => string): Promise<string> {
+    const p = section.source;
+    const parts: string[] = [`<h2>${esc(section.title)}</h2>`];
+    if (section.note) parts.push(`<p>${esc(section.note)}</p>`);
+    let figure: string | null = null;
+    if (section.viewType === 'view.compare') {
+        const payloads = (section.sources ?? [p]).filter((x): x is InversionResultPayload => x.type === 'InversionResult');
+        const results = payloads.map((x, k) => summarizeResult(x, section.sourceLabels?.[k] ?? `Result ${k + 1}`, section.sourceColors?.[k]));
+        const items = compareItems(section.items);
+        // The palette's views, drawn for each result as in their own sections
+        const viewCells: Record<string, (string | null)[]> = {};
+        for (const item of items.filter(i => i.id.startsWith('view.'))) {
+            viewCells[item.id] = [];
+            for (const x of payloads) viewCells[item.id].push(await viewFigure(item.id, x, 'both'));
+        }
+        figure = compareHtml(payloads, results, items, viewCells, section.itemSettings);
+    } else {
+        figure = await viewFigure(section.viewType, p, section.show);
+    }
+    parts.push(figure
+        ? `<div class="figure">${figure}</div>`
+        : '<p class="warning">This view could not be drawn in the report.</p>');
+    if (doc.includeProvenance) parts.push(`<details><summary>Provenance</summary>${provenanceTable(section.lineage, labelOf)}</details>`);
+    return `<section class="item">${parts.join('\n')}</section>`;
+}
 
 /** The complete HTML page of a report */
 export async function buildReportHtml(doc: ReportDocument, labelOf: (blockId: string) => string): Promise<string> {
@@ -164,6 +259,8 @@ export async function buildReportHtml(doc: ReportDocument, labelOf: (blockId: st
     doc.items.forEach(i => byTag.set(i.tag, [...(byTag.get(i.tag) ?? []), i]));
 
     const sections: string[] = [];
+    if (doc.introduction) sections.push(`<p class="intro">${esc(doc.introduction)}</p>`);
+    for (const section of doc.sections ?? []) sections.push(await sectionHtml(section, doc, labelOf));
     for (const [tag, items] of Array.from(byTag.entries())) {
         const html: string[] = [];
         for (const item of items) html.push(await itemHtml(item, doc, labelOf));

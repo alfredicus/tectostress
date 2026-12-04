@@ -753,6 +753,27 @@ A scientific comparison tool, not just several panels. **[DECIDED]** (requiremen
 - **Mohr diagrams** of the selected phases, side by side.
 Room is left for more than two phases.
 
+*Implementation (25 Nov) — Compare results block* (category Views): one input taking **several
+inversion results** (one link each: phases, subsets, methods…) and a Figure output (§18).
+**What it shows is chosen** in its side panel (tick to add or remove, arrows to order; a display
+setting, nothing becomes out of date):
+- for the whole comparison: a **summary table** (one row per result: name of the block that produced
+  it, number of data, data kept, **stress regime** — World Stress Map classes NF, NS, SS, TS, TF, U
+  from the plunges (Zoback, 1992), with the principal axis closest to the vertical and its angle from
+  it —, **SHmax azimuth** from North clockwise, exact from the tensor (Lund & Townend, 2007), R, mean
+  angular misfit from the per-datum angles, trend/plunge of σ1, σ2, σ3) and
+  the **angles between results** (σ1–σ1, σ3–σ3 for every pair);
+- **one plot per result, never mixed**, as a row of plots side by side: principal axes (Schmidt,
+  lower hemisphere), misfit histogram, normalised Mohr diagram, and the palette's views (inversion
+  parameters, stereonet of the data, sphere, rose diagram, data histogram, misfit landscape, MCMC
+  statistics). The plots of a row share
+  their scale (same histogram bins and axes; Mohr diagrams normalised, σ1 = 1, σ3 = 0).
+Default: table, angles, axes, misfits, Mohr. One colour per result, the same in every plot. A custom
+report shows the same rows. *Status:* implemented (`compare.ts`, `compareFigures.ts`,
+`view.compare`; tests in `compare.test.ts`, `compareFigures.test.ts`, `customReport.test.ts`); checked
+on C-a, E-a, S-a. Reports can also be opened in a window of their own, to be placed side by side. Selecting which phases to show, and the
+synchronised interactive views of the phase workbench, come later.
+
 **Phase workbench: a central design objective of TectoStress.** **[DECIDED]**
 The loop is the computational mechanism; the workbench is the scientific environment in which the
 geologist interprets, tests and accepts successive tectonic phases. It follows the user's actual
@@ -789,10 +810,13 @@ procedure:
 - **Within one workflow**: alternative branches (e.g. two misfit criteria) may sit side by side on
   the canvas to be compared; each runs with *Run to here*, independently (14.3); a branch is parked
   by switching its first block off.
-- **Separate workflows**: complete alternative analyses are separate workflows. Today: Save / Load
-  files, plus one autosaved canvas per browser. Later: a **My workflows** list (named workflows,
-  *Save as*, *Duplicate as a variant*), and **comparing results across workflows**, not only across
-  branches. Files remain the way to share and archive. Lower priority than 14.3–14.6. **[DECIDED]**
+- **Separate workflows**: complete alternative analyses are separate workflows: Export / Load
+  files, one autosaved canvas per browser, Recent workflows, and **My workflows** *(implemented 18
+  Nov)*: in the Predefined workflows list, *Organize…* adds the current workflow (unique name,
+  required description), renames, duplicates and deletes the user's workflows (kept in this
+  browser); built-in workflows can be duplicated (the copy is the user's) or hidden, not changed.
+  Later: **comparing results across workflows**, not only across branches. Files remain the way to
+  share and archive. **[DECIDED]**
 - A report states which workflow (name and version) and which scope produced it.
 
 ### 14.8 Order
@@ -1037,6 +1061,16 @@ quantity to show.
 data within the threshold; these data are phase 1; remove them and repeat. A robust version of the
 predefined "Separate tectonic phases", which starts from an inversion of everything (the compromise)
 and works only when one phase dominates.
+*Available now (25 Nov):* the Inversion block's **Data fitted** (a percentage or a number of data)
+makes the search minimise the mean misfit of the best data only (`setMisfitKeepPercent`, stress
+library); the other data are marked **not fitted** and drawn dashed in misfit histograms (dashed bins) and Mohr diagrams (hollow points with a dashed outline, under the others), as are data rejected by a Misfit filter. Checked on
+C-a + E-a (40 data, two phases) with 20 data fitted: the inversion finds the extension phase alone
+(σ1 vertical, σ3 E–W), its 20 data within 15°, the 20 compression data not fitted (85–180°).
+The Inversion block has three outputs: *Inversion result* (all the data), *Fitted* and *Not fitted*
+(secondary: a group exposes them only when they are used outside it). Phases chain without a Misfit
+filter: Data → Inversion (20 fitted) → Not fitted → Inversion (20 fitted) → Not fitted → Inversion.
+On C-a + E-a + S-a (60 data) this finds extension, then strike-slip, then compression, 20 data each;
+the last phase's larger misfit (≈ 18°) shows a few data ambiguous between phases.
 
 **D. Mixture model (later).** K phases; alternately assign each datum to its most likely phase and
 re-invert each phase (EM); compare K = 1, 2, 3… with an information criterion (BIC) to estimate
@@ -1088,3 +1122,31 @@ Kept as automated tests, so any change of method or of misfit definition is meas
 3. Tensor distance for clustering, and which clustering (density-based, so the number of clusters
    need not be given).
 4. Order: B first (cheap, reuses the landscape), then A, then C; D later.
+
+---
+
+## 18. Custom report: views wired into a report [DECIDED 25 Nov, implemented]
+
+*Request:* a personal report combining several views (stereonet, Wulff net, sphere, Mohr diagram,
+inversion parameters…). *Decision:* the views are **wired in the workflow** (not snapshots from the
+screen), so the report is regenerated at each run, keeps its provenance and can be part of a
+predefined workflow.
+
+- **Figure output.** Every view block gets an output *Figure* (a new kind of value, pink dot): what
+  the view shows (its input) and which view it is. Only report blocks accept figures.
+- **Custom report block** (category Report): one input *Figures* taking **several** links; parameters
+  title, author, introduction, include provenance; and its **sections**, edited in the side panel:
+  one per connected figure, with its **order** (up/down), a **title** (default: the view's name) and
+  a **note** (your comments). A figure connected later goes last.
+- **Rendering.** When the report is generated, each figure is drawn as the view draws it (with its
+  *Show* choice: kept / rejected / both), then the HTML is shown, downloadable and printable to PDF,
+  as for Generate report. Interactive controls are left out.
+- **Generate report** (one inversion result, §11.2) is unchanged.
+- **Limit (v1):** the settings chosen inside a view's own panel (projection, colours, sphere
+  rotation…) are not yet stored in the workflow, so a figure uses the view's default settings and
+  its *Show* choice. Storing them (the view's `state`) is the next step.
+
+*Status (25 Nov):* implemented (`reportBlock.ts` CustomReportBlock, Figure output of every view,
+`reportHtml.tsx` sections; tests in `customReport.test.ts`). Checked end to end: Data → Inversion →
+Summary, Stereonet, Mohr diagram, Sphere → Custom report gives the parameters table, the stereonet and
+Mohr drawings and a picture of the 3-D sphere, in canvas order. Dashboard has no Figure output yet.

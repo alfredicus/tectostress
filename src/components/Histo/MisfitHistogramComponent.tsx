@@ -100,7 +100,7 @@ const MisfitHistogramComponent: React.FC<MisfitHistogramComponentProps> = ({ mis
         // to a whole multiple of the width so every bin is exactly `safeWidth` degrees wide.
         const nBins = Math.max(1, Math.ceil(safeMax / safeWidth));
         if (populations) {
-            // Kept data in one colour, rejected data on top in the other, and the threshold
+            // Kept data in solid bins, rejected data (not fitted) in dashed bins, and the threshold
             const h = new Histogram(chartRef.current, populations.kept, {
                 width: 560,
                 height: 320,
@@ -108,6 +108,7 @@ const MisfitHistogramComponent: React.FC<MisfitHistogramComponentProps> = ({ mis
                 domain: [0, nBins * safeWidth],
                 fillColor: populations.style.kept.color,
                 overlayColor: populations.style.rejected.color,
+                overlayDashed: true,
                 strokeColor: '#2c3e50',
                 draw: { grid: true, labels: true, axes: true, density: false },
                 // The cards beside the chart describe every datum; a box for the kept series alone would mislead
@@ -162,7 +163,9 @@ const MisfitHistogramComponent: React.FC<MisfitHistogramComponentProps> = ({ mis
                 <div className="flex flex-wrap items-center gap-3 mb-3 text-sm">
                     {(['kept', 'rejected'] as const).map(p => (
                         <span key={p} className="inline-flex items-center gap-1.5">
-                            <span className="inline-block w-3 h-3 rounded-sm" style={{ backgroundColor: populations.style[p].color, opacity: p === 'rejected' ? 0.6 : 1 }} />
+                            <span className="inline-block w-3 h-3 rounded-sm" style={p === 'rejected'
+                                ? { border: `1.5px dashed ${populations.style[p].color}`, backgroundColor: `${populations.style[p].color}20` }
+                                : { backgroundColor: populations.style[p].color }} />
                             {populations.style[p].label} ({populations[p].length})
                         </span>
                     ))}

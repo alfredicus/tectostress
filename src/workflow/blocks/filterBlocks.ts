@@ -99,7 +99,9 @@ export const MisfitFilterBlock: BlockDefinition = {
         { id: 'rejected', label: 'Rejected', type: 'InversionResult' },
         { id: 'all', label: 'All (marked)', type: 'InversionResult' },
     ],
-    bypass: { from: 'in', to: 'kept' },
+    // Switched off, it filters nothing: every output gets the data unchanged, so each branch
+    // (on Kept, Rejected or All) still runs
+    bypass: { from: 'in', to: ['kept', 'rejected', 'all'] },
     params: [
         {
             key: 'threshold', label: 'Maximum misfit', kind: 'number', scope: 'scientific', default: 30,

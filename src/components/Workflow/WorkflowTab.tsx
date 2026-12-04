@@ -3,11 +3,11 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ReactFlow, ReactFlowProvider, Background, Controls, ControlButton, useReactFlow, useNodesInitialized,
+    ReactFlow, ReactFlowProvider, Background, Controls, ControlButton, SelectionMode, useReactFlow, useNodesInitialized,
     Connection, Edge, EdgeChange, NodeChange,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { AlertTriangle, Boxes, ChevronDown, ChevronRight, Download, LogIn, Eraser, FilePlus, Magnet, Maximize2, FileX, Repeat, FolderOpen, Play, Printer, Save, SkipForward, Square, Tag, Trash2, Ungroup, X } from 'lucide-react';
+import { AlertTriangle, Boxes, ChevronDown, ChevronRight, Download, ExternalLink, LogIn, Eraser, FilePlus, Magnet, Maximize2, FileX, Repeat, FolderOpen, Play, Printer, Save, SkipForward, Square, Tag, Trash2, Ungroup, X } from 'lucide-react';
 import appPackage from '../../../package.json';
 import stressPackage from '@alfredo-taboada/stress/package.json';
 import { DataFile } from '../DataFile';
@@ -18,7 +18,7 @@ import {
     WORKFLOW_SCHEMA_VERSION, BlockDefinition, NodeResult, paramsWithDefaults, ReportPayload,
     registryFor, groupAsComposite, ungroupComposite, isCompositeType, outerId, CompositeDefinition, InnerParams,
     innerPresentation, BlockRegistry, makeLoop, loopOptions, LOOP_COLLECTED, compositeWithDependencies, PerIteration,
-    upgradeLibrary, colorOf, nameOf as typeName, describeAccepted, DATA_TYPES, FlowType, inputColors, portBackground, PayloadType,
+    upgradeLibrary, colorOf, nameOf as typeName, describeAccepted, DATA_TYPES, FlowType, inputColors, portBackground, PayloadType, InversionResultPayload,
 } from '../../workflow';
 import { Panel, OnConnectStart, FinalConnectionState } from '@xyflow/react';
 import { hashValue } from '../../workflow/hash';
@@ -26,6 +26,129 @@ import BlockNode, { BLOCK_FAMILIES, BlockFlowNode, familyOfCategory, PortFlowNod
 import ParamEditor from './ParamEditor';
 import { PayloadSummary, ViewRenderer } from './WorkflowViews';
 import { buildReportHtml } from './reportHtml';
+import { CustomSections, orderFigures } from '../../workflow/blocks/reportBlock';
+import { groupViews, moveView, VIEW_ORDER_KEY } from '../../workflow/groupViews';
+import { blockColor, COMPARE_ITEMS, COMPARE_SETTINGS, compareItems, compareSettings, freeInversionColor, RESULT_COLORS, resultColors, resultLabel, summarizeResult } from '../../workflow/compare';
+import { cellCaption, COMPARE_STYLE, ownPlot, tableHtml } from './compareFigures';
+
+/**
+ * Compare results (§14.6): the visualizations chosen on the block, in order; a visualization "for
+ * each result" is a row with one plot per result (the palette's views drawn as they are).
+ */
+function CompareView({ payloads, labels, colors, items: stored, settings, registry }: {
+    payloads: InversionResultPayload[]; labels: string[]; colors: string[]; items: unknown;
+    /** Settings of each visualization (⚙ in the side panel) */
+    settings: unknown; registry: BlockRegistry;
+}) {
+    const results = useMemo(() => payloads.map((p, k) => summarizeResult(p, labels[k], colors[k])), [payloads, labels, colors]);
+    const items = compareItems(stored);
+    if (payloads.length === 0) return <p className="text-sm text-gray-500">Connect inversion results to compare.</p>;
+    if (items.length === 0) return <p className="text-sm text-gray-500">No visualization chosen: select some in the side panel.</p>;
+    return (
+        <div className="compare-view">
+            <style>{COMPARE_STYLE}</style>
+            {items.map(item => item.scope === 'all' ? (
+                <div key={item.id} dangerouslySetInnerHTML={{ __html: tableHtml(item.id, results, settings) }} />
+            ) : (
+                <div key={item.id} className="compare-row">
+                    <div className="compare-row-title">{item.label}</div>
+                    <div className="compare-cells">
+                        {results.map((r, k) => {
+                            const own = ownPlot(item.id, results, k, payloads[k], settings);
+                            return (
+                                // The landscape adapts its squares: its cells share the row's width (no
+                                // horizontal scrollbar); the other views keep their own size
+                                <figure key={k} className="compare-cell"
+                                    style={own ? undefined : item.id === 'view.landscape' ? { flex: '1 1 0', minWidth: 0 } : { width: 460 }}>
+                                    {own
+                                        ? <div dangerouslySetInnerHTML={{ __html: own }} />
+                                        : <ViewRenderer viewType={item.id} payload={payloads[k]} registry={registry} show="both" auto />}
+                                    <figcaption dangerouslySetInnerHTML={{ __html: cellCaption(r, k) }} />
+                                </figure>
+                            );
+                        })}
+                    </div>
+                </div>
+            ))}
+        </div>
+    );
+}
+
+/** Settings of one visualization of a comparison (⚙): checkboxes and numbers */
+function CompareSettingsEditor({ id, stored, onChange }: {
+    id: string; stored: unknown; onChange: (settings: Record<string, boolean | number>) => void;
+}) {
+    const current = compareSettings(stored, id);
+    const set = (key: string, v: boolean | number) => onChange({ ...current, [key]: v });
+    return (
+        <div className="ml-5 mb-1 px-2 py-1 border-l-2 border-gray-300 space-y-0.5 bg-white">
+            {COMPARE_SETTINGS[id].map(def => def.kind === 'boolean' ? (
+                <label key={def.key} className="flex items-center gap-1.5 text-xs text-gray-700">
+                    <input type="checkbox" checked={!!current[def.key]} onChange={e => set(def.key, e.target.checked)} />
+                    {def.label}
+                </label>
+            ) : (
+                <label key={def.key} className="flex items-center gap-1.5 text-xs text-gray-700">
+                    {def.label}
+                    <input type="number" className="w-14 border rounded px-1 py-0" min={def.min} max={def.max} step={def.step}
+                        value={Number(current[def.key])}
+                        onChange={e => { const v = Number(e.target.value); if (Number.isFinite(v)) set(def.key, v); }} />
+                    {def.unit && <span className="text-gray-400">{def.unit}</span>}
+                </label>
+            ))}
+            <button className="text-[11px] text-gray-500 hover:text-gray-900 underline"
+                onClick={() => onChange(compareSettings(undefined, id))}>Defaults</button>
+        </div>
+    );
+}
+
+/** The visualizations of a Compare results block: tick to show, arrows to order, ⚙ to set up */
+function CompareItemsEditor({ value, settings, onChange, onSettings }: {
+    value: unknown; settings: unknown; onChange: (ids: string[]) => void;
+    onSettings: (id: string, s: Record<string, boolean | number>) => void;
+}) {
+    const [open, setOpen] = useState<string | null>(null);
+    const chosen = compareItems(value).map(i => i.id);
+    const others = COMPARE_ITEMS.filter(i => !chosen.includes(i.id));
+    const move = (k: number, by: number) => {
+        const ids = [...chosen];
+        const [m] = ids.splice(k, 1);
+        ids.splice(k + by, 0, m);
+        onChange(ids);
+    };
+    const label = (id: string) => COMPARE_ITEMS.find(i => i.id === id)!;
+    return (
+        <div className="space-y-1 pt-1 border-t">
+            <div className="text-xs font-medium text-gray-700">Visualizations (in order)</div>
+            {chosen.map((id, k) => (
+                <div key={id}>
+                    <div className="flex items-center gap-1 text-xs border rounded px-1.5 py-0.5 bg-gray-50">
+                        <input type="checkbox" checked onChange={() => onChange(chosen.filter(x => x !== id))} />
+                        <span className="flex-1">{label(id).label}<span className="text-gray-400">{label(id).scope === 'each' ? ' · one per result' : ''}</span></span>
+                        {COMPARE_SETTINGS[id] && (
+                            <button className={`px-1 hover:text-gray-900 ${open === id ? 'text-gray-900' : 'text-gray-500'}`}
+                                title="Set up this visualization" onClick={() => setOpen(open === id ? null : id)}>⚙</button>
+                        )}
+                        <button className="px-1 text-gray-500 hover:text-gray-900 disabled:opacity-30" disabled={k === 0} title="Move up" onClick={() => move(k, -1)}>↑</button>
+                        <button className="px-1 text-gray-500 hover:text-gray-900 disabled:opacity-30" disabled={k === chosen.length - 1} title="Move down" onClick={() => move(k, 1)}>↓</button>
+                    </div>
+                    {open === id && COMPARE_SETTINGS[id] && (
+                        <CompareSettingsEditor id={id} stored={settings} onChange={s => onSettings(id, s)} />
+                    )}
+                </div>
+            ))}
+            {others.map(i => (
+                <label key={i.id} className="flex items-center gap-1 text-xs px-1.5 py-0.5 text-gray-600">
+                    <input type="checkbox" checked={false} onChange={() => onChange([...chosen, i.id])} />
+                    {i.label}{i.scope === 'each' ? <span className="text-gray-400"> · one per result</span> : null}
+                </label>
+            ))}
+        </div>
+    );
+}
+import {
+    addWorkflow, catalogue, CatalogueEntry, copyName, deleteWorkflow, readSaved, renameWorkflow, SavedWorkflow, workflowNameProblem,
+} from '../../workflow/workflowLibrary';
 import {
     describeGroup, forgetUnusedGroup, groupTooltip, libraryGroupsContaining, newGroupProblem, paletteGroups, removeFromLibrary,
 } from '../../workflow/library';
@@ -35,6 +158,8 @@ const STORAGE_KEY = 'tectostress-workflow';
 const LIBRARY_KEY = 'tectostress-workflow-library';
 const RECENT_KEY = 'tectostress-workflow-recent';
 const COLLAPSED_KEY = 'tectostress-palette-collapsed';
+const SAVED_WORKFLOWS_KEY = 'tectostress-my-workflows';
+const HIDDEN_BUILTINS_KEY = 'tectostress-hidden-builtin-workflows';
 const EDITOR_HEIGHT_KEY = 'tectostress-workflow-editor-height';
 /** Editor height by default: the screen, not less than 540 px */
 const DEFAULT_EDITOR_HEIGHT = 'max(540px, calc(100vh - 230px))';
@@ -297,9 +422,18 @@ function ProvenanceDetails({ provenance }: { provenance: Provenance }) {
 }
 
 /** What a view block shows: its visualization(s) for each payload it receives */
-function ViewNodeResult({ node, def, result, registry }: {
+function ViewNodeResult({ node, def, result, registry, nodes = [] }: {
     node: WorkflowNode; def: BlockDefinition; result: NodeResult; registry: BlockRegistry;
+    /** Blocks of the workflow (expanded), to name compared results */
+    nodes?: WorkflowNode[];
 }) {
+    // Compare results (§14.6): all its inputs drawn together
+    if (node.type === 'view.compare') {
+        const results = (result.inputs.in ?? []).filter((p): p is InversionResultPayload => p.type === 'InversionResult');
+        return <CompareView payloads={results} labels={results.map(p => resultLabel(nodes, p.provenance.blockId))}
+            colors={resultColors(nodes, results.map(p => p.provenance.blockId))}
+            items={node.presentationParams?.items} settings={node.presentationParams?.itemSettings} registry={registry} />;
+    }
     // Every input (Stereonet and Sphere have one per kind of data, §16.3)
     const inputs = def.inputs.flatMap(p => result.inputs[p.id] ?? []);
     const views: string[] = node.type === 'view.dashboard'
@@ -325,6 +459,65 @@ function ViewNodeResult({ node, def, result, registry }: {
     );
 }
 
+/**
+ * The figures connected to a custom report, as run ids of their views: a view on the canvas, or
+ * one inside a group whose output carries its figure (followed down through groups).
+ */
+function connectedFigures(reportId: string, workflow: Workflow, registry: BlockRegistry): { viewNodeId: string; name: string }[] {
+    const resolve = (nodeId: string, port: string, node: WorkflowNode | undefined, path: string): { viewNodeId: string; name: string } | null => {
+        if (!node) return null;
+        const def = workflow.composites?.find(c => c.type === node.type);
+        if (!def) return { viewNodeId: path, name: node.label || registry.get(node.type)?.title || node.type };
+        const out = def.outputs.find(o => o.id === port);
+        if (!out) return null;
+        const inner = def.nodes.find(n => n.id === out.source.node);
+        return resolve(out.source.node, out.source.port, inner, `${path}/${out.source.node}`);
+    };
+    return workflow.edges
+        .filter(e => e.target === reportId && e.targetPort === 'figures')
+        .map(e => resolve(e.source, e.sourcePort, workflow.nodes.find(n => n.id === e.source), e.source))
+        .filter((f): f is { viewNodeId: string; name: string } => !!f);
+}
+
+/** Sections of a custom report (§18): order, title and note of each connected figure */
+function CustomSectionsEditor({ reportId, workflow, registry, value, onChange }: {
+    reportId: string; workflow: Workflow; registry: BlockRegistry; value: CustomSections; onChange: (v: CustomSections) => void;
+}) {
+    const figures = orderFigures(connectedFigures(reportId, workflow, registry), value.order ?? [], workflow);
+    const move = (k: number, by: number) => {
+        const ids = figures.map(f => f.viewNodeId);
+        const [moved] = ids.splice(k, 1);
+        ids.splice(k + by, 0, moved);
+        onChange({ ...value, order: ids });
+    };
+    const set = (field: 'titles' | 'notes', id: string, text: string) =>
+        onChange({ ...value, [field]: { ...(value[field] ?? {}), [id]: text } });
+    return (
+        <div className="space-y-2 pt-1 border-t">
+            <div className="text-xs font-medium text-gray-700">Sections</div>
+            {figures.length === 0 && (
+                <p className="text-xs text-gray-500">Connect the <b>Figure</b> output of views (stereonet, sphere, Mohr diagram, Summary for the inversion parameters…) to the Figures input.</p>
+            )}
+            {figures.map((f, k) => (
+                <div key={f.viewNodeId} className="border rounded p-2 space-y-1 bg-gray-50">
+                    <div className="flex items-center gap-1">
+                        <span className="text-xs text-gray-500 w-4">{k + 1}.</span>
+                        <input className="flex-1 border rounded px-1.5 py-0.5 text-sm" placeholder={f.name}
+                            value={value.titles?.[f.viewNodeId] ?? ''} onChange={e => set('titles', f.viewNodeId, e.target.value)} />
+                        <button className="px-1 text-gray-500 hover:text-gray-900 disabled:opacity-30" disabled={k === 0}
+                            title="Move up" onClick={() => move(k, -1)}>↑</button>
+                        <button className="px-1 text-gray-500 hover:text-gray-900 disabled:opacity-30" disabled={k === figures.length - 1}
+                            title="Move down" onClick={() => move(k, 1)}>↓</button>
+                    </div>
+                    <textarea className="w-full border rounded px-1.5 py-0.5 text-xs" rows={2} placeholder="Your note (optional)"
+                        value={value.notes?.[f.viewNodeId] ?? ''} onChange={e => set('notes', f.viewNodeId, e.target.value)} />
+                    <div className="text-[10px] text-gray-400">View: {f.name}</div>
+                </div>
+            ))}
+        </div>
+    );
+}
+
 /** Preview of a generated report, with download and print (PDF) */
 /** Legend of the kinds of data (§16.2): the only meaning of blue and purple */
 function TypeLegend() {
@@ -338,6 +531,7 @@ function TypeLegend() {
             <span className="flex items-center gap-1">{dot([DATA_TYPES.InversionResult.color])} {DATA_TYPES.InversionResult.name}</span>
             <span className="flex items-center gap-1">{dot([DATA_TYPES.Dataset.color, DATA_TYPES.InversionResult.color])} Input taking either</span>
             <span className="flex items-center gap-1">{dot([DATA_TYPES.any.color])} {DATA_TYPES.any.name}</span>
+            <span className="flex items-center gap-1" title={DATA_TYPES.Figure.meaning}>{dot([DATA_TYPES.Figure.color])} {DATA_TYPES.Figure.name}</span>
             <span className="w-px h-3 bg-gray-300" />
             {Object.values(BLOCK_FAMILIES).map(f => (
                 <span key={f.name} className="font-semibold uppercase tracking-wide" style={{ color: f.color }}
@@ -397,6 +591,17 @@ function ReportPanel({ payload, labelOf }: { payload: ReportPayload; labelOf: (b
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [payload.provenance.id]);
 
+    // A window of its own, e.g. to compare several reports side by side (§14.6); a snapshot
+    const openInWindow = () => {
+        if (!html) return;
+        const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+        const win = window.open(url, '_blank');
+        if (!win) setPopupBlocked(true);
+        // The window has read it by then; release the memory
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+    };
+    const [popupBlocked, setPopupBlocked] = useState(false);
+
     const download = () => {
         if (!html) return;
         const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
@@ -412,16 +617,23 @@ function ReportPanel({ payload, labelOf }: { payload: ReportPayload; labelOf: (b
         <div className="space-y-3">
             <div className="flex items-center gap-2">
                 <span className="text-sm">
-                    <b>{payload.document.title}</b> · {payload.document.items.length} item(s)
+                    <b>{payload.document.title}</b> · {payload.document.sections
+                        ? `${payload.document.sections.length} section(s)`
+                        : `${payload.document.items.length} item(s)`}
                     {payload.document.warnings.length > 0 && <span className="text-amber-700"> · {payload.document.warnings.length} warning(s)</span>}
                 </span>
                 <div className="flex-1" />
+                <button className={button} onClick={openInWindow} disabled={!html}
+                    title="Open this report in its own browser window, to place it beside others (it does not follow later runs)">
+                    <ExternalLink className="w-4 h-4" /> Open in a new window
+                </button>
                 <button className={button} onClick={download} disabled={!html}><Download className="w-4 h-4" /> Download HTML</button>
                 <button className={button} onClick={() => iframeRef.current?.contentWindow?.print()} disabled={!html}
                     title="Opens the print dialog: choose “Save as PDF” to get a PDF">
                     <Printer className="w-4 h-4" /> Print / Save as PDF
                 </button>
             </div>
+            {popupBlocked && <p className="text-sm text-amber-700">The browser blocked the new window: allow pop-ups for this site, or use Download HTML.</p>}
             {error && <p className="text-sm text-red-700">Could not build the report: {error}</p>}
             {!html && !error && <p className="text-sm text-gray-500">Building the report…</p>}
             {html && <iframe ref={iframeRef} srcDoc={html} title="Report preview" className="w-full border rounded" style={{ height: 800 }} />}
@@ -492,6 +704,34 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
         if (e.key === 'ArrowUp') { e.preventDefault(); keepEditorHeight(clampHeight(current - step)); }
         if (e.key === 'ArrowDown') { e.preventDefault(); keepEditorHeight(clampHeight(current + step)); }
     };
+
+    // ---- Predefined workflows: built-in and the user's own (§14.7) ----------------------------
+    const [savedWorkflows, setSavedWorkflows] = useState<SavedWorkflow[]>(() => readSaved(browserStorage.getItem(SAVED_WORKFLOWS_KEY)));
+    const [hiddenBuiltIns, setHiddenBuiltIns] = useState<string[]>(() => {
+        try { const h = JSON.parse(browserStorage.getItem(HIDDEN_BUILTINS_KEY) || '[]'); return Array.isArray(h) ? h : []; } catch { return []; }
+    });
+    useEffect(() => { try { browserStorage.setItem(SAVED_WORKFLOWS_KEY, JSON.stringify(savedWorkflows)); } catch { /* storage unavailable */ } }, [savedWorkflows]);
+    useEffect(() => { try { browserStorage.setItem(HIDDEN_BUILTINS_KEY, JSON.stringify(hiddenBuiltIns)); } catch { /* storage unavailable */ } }, [hiddenBuiltIns]);
+    const workflowEntries = useMemo(() => catalogue(PREDEFINED_WORKFLOWS, savedWorkflows, hiddenBuiltIns), [savedWorkflows, hiddenBuiltIns]);
+    const [organizing, setOrganizing] = useState(false);
+    const [saveDraft, setSaveDraft] = useState({ name: '', description: '' });
+    const [editingEntry, setEditingEntry] = useState<{ id: string; name: string; description: string } | null>(null);
+    const [deletingEntry, setDeletingEntry] = useState<string | null>(null);
+
+    /**
+     * Shift held: dragging on the canvas draws a selection rectangle instead of moving the view.
+     * Read from mouse events too (they carry shiftKey), since some input methods do not send the
+     * key events React Flow listens to.
+     */
+    const [shiftHeld, setShiftHeld] = useState(false);
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => { if (e.key === 'Shift') setShiftHeld(e.type === 'keydown'); };
+        const onBlur = () => setShiftHeld(false);
+        window.addEventListener('keydown', onKey);
+        window.addEventListener('keyup', onKey);
+        window.addEventListener('blur', onBlur);
+        return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onKey); window.removeEventListener('blur', onBlur); };
+    }, []);
 
     /** Blocks snap to the grid when moved or added (on by default, kept in this browser) */
     const [snap, setSnap] = useState<boolean>(() => {
@@ -662,6 +902,8 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
         const node = createNode(def, id, pos);
         // A new Data block starts with every file of the Data tab
         if (type === 'data') node.scientificParams.files = files.map(fileRef);
+        // A new Inversion gets its own colour, the one of its results in comparisons
+        if (type === 'inversion') node.presentationParams = { ...node.presentationParams, color: freeInversionColor(workflow.nodes) };
         // A group from the library travels with the workflow from now on, with the groups inside it
         const needed = isCompositeType(type)
             ? compositeWithDependencies(type, [...(workflow.composites ?? []), ...library])
@@ -858,6 +1100,7 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
             data: {
                 node: n,
                 def: registry.get(n.type),
+                color: blockColor(opened.def.nodes, n.id),
                 result: results[`${runId}/${n.id}`],
                 note: replaced.has(n.id)
                     ? `Not used: replaced by “${replaced.get(n.id)!.label}”`
@@ -941,7 +1184,7 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
             type: 'block' as const,
             position: n.position,
             selected: selectedIds.includes(n.id),
-            data: { node: n, def, result: results[n.id], outputTypes, connectable },
+            data: { node: n, def, result: results[n.id], outputTypes, connectable, color: blockColor(workflow.nodes, n.id) },
         };
     }), [workflow, results, selectedIds, registry, dragging]);
 
@@ -1133,11 +1376,42 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
     };
 
     const fromTemplate = (id: string) => {
+        if (id === '__organize') { setOrganizing(true); return; }
         const template = PREDEFINED_WORKFLOWS.find(t => t.id === id);
-        if (!template) return;
-        const wf = instantiateTemplate(template);
-        wf.nodes.forEach(n => { if (n.type === 'data') n.scientificParams.files = files.map(fileRef); });
-        askReplace(wf, `the template “${template.name}”`);
+        if (template) {
+            const wf = instantiateTemplate(template);
+            wf.nodes.forEach(n => { if (n.type === 'data') n.scientificParams.files = files.map(fileRef); });
+            askReplace(wf, `the template “${template.name}”`);
+            return;
+        }
+        const saved = savedWorkflows.find(s => s.id === id);
+        if (!saved) return;
+        try {
+            // A workflow of the user keeps its own Data files (as a file loaded with Load)
+            const { workflow: wf } = parseWorkflow(saved.json, registry);
+            askReplace({ ...wf, name: saved.name, description: saved.description }, `“${saved.name}” from My workflows`);
+        } catch (e) {
+            setMessage({ kind: 'error', text: e instanceof Error ? e.message : String(e) });
+        }
+    };
+
+    /** The workflow of a predefined entry, as a file would hold it */
+    const entryJson = (entry: CatalogueEntry): string | null => {
+        if (!entry.builtIn) return savedWorkflows.find(s => s.id === entry.id)?.json ?? null;
+        const template = PREDEFINED_WORKFLOWS.find(t => t.id === entry.id);
+        return template ? serializeWorkflow(instantiateTemplate(template)) : null;
+    };
+    const saveCurrentAsPredefined = () => {
+        if (workflowNameProblem(saveDraft.name, saveDraft.description, workflowEntries) || workflow.nodes.length === 0) return;
+        const named = { ...workflow, name: saveDraft.name.trim(), description: saveDraft.description.trim() };
+        setSavedWorkflows(list => addWorkflow(list, serializeWorkflow(named), saveDraft.name, saveDraft.description, uid));
+        setMessage({ kind: 'info', text: `“${saveDraft.name.trim()}” added to the predefined workflows (My workflows)` });
+        setSaveDraft({ name: '', description: '' });
+    };
+    const duplicateEntry = (entry: CatalogueEntry) => {
+        const json = entryJson(entry);
+        if (!json) return;
+        setSavedWorkflows(list => addWorkflow(list, json, copyName(entry.name, workflowEntries), entry.description, uid));
     };
 
     // ---- Selection -----------------------------------------------------------------------
@@ -1190,24 +1464,19 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
         return Array.from(groups.entries()).sort(([a], [b]) => CATEGORY_ORDER.indexOf(a) - CATEGORY_ORDER.indexOf(b));
     }, [registry]);
 
+    const isViewType = useCallback((type: string) => registry.get(type)?.role === 'view', [registry]);
+    /** Every block, those inside groups too: to name the results a comparison shows */
+    const allNodes = useMemo(() => [...workflow.nodes, ...(workflow.composites ?? []).flatMap(c => c.nodes)], [workflow]);
+
     /** A group shows the views it contains, then summaries of its outputs */
     const groupResult = (node: WorkflowNode, runId: string = node.id) => {
         const groupDef = workflow.composites?.find(c => c.type === node.type);
         const result = results[runId];
         if (!groupDef || !result) return null;
         // Views at every depth: those of the groups inside it too (§13.2), each with the display
-        // settings stored on the outer node, and the names of the groups leading to it
-        type ShownView = { node: WorkflowNode; runId: string; path: string[] };
-        const viewsIn = (group: WorkflowNode, def: CompositeDefinition, id: string, path: string[]): ShownView[] =>
-            def.nodes.flatMap(inner => {
-                const shown = { ...inner, presentationParams: innerPresentation(group, inner) };
-                const innerId = `${id}/${inner.id}`;
-                if (registry.get(inner.type)?.role === 'view') return [{ node: shown, runId: innerId, path }];
-                const innerGroup = workflow.composites?.find(c => c.type === inner.type);
-                if (!innerGroup || innerGroup.loop || !inner.active) return [];
-                return viewsIn(shown, innerGroup, innerId, [...path, inner.label || innerGroup.title]);
-            });
-        const innerViews = viewsIn(node, groupDef, runId, []);
+        // settings stored on the outer node, in the order chosen on the group (or top to bottom)
+        const innerViews = groupViews(node, workflow.composites ?? [], isViewType)
+            .map(v => ({ node: v.node, runId: `${runId}/${v.key}`, path: v.path }));
         const loop = result.loop;
         // One column per parameter varying with the iteration (§12.5)
         const varyingColumns: { id: string; label: string; blockName: string }[] = [];
@@ -1261,7 +1530,7 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
                                 {shown.label || innerDef.title}
                             </h3>
                             {r?.status === 'done'
-                                ? <ViewNodeResult node={shown} def={innerDef} result={r} registry={registry} />
+                                ? <ViewNodeResult node={shown} def={innerDef} result={r} registry={registry} nodes={allNodes} />
                                 : <p className="text-sm text-gray-500">{r?.reason ?? r?.error ?? 'Not run yet.'}</p>}
                         </div>
                     );
@@ -1289,7 +1558,7 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
                     : result?.reason ?? result?.error ?? 'Not run yet.'}
             </p>
         : def?.role === 'view' ? (
-            <ViewNodeResult node={node} def={def} result={result} registry={registry} />
+            <ViewNodeResult node={node} def={def} result={result} registry={registry} nodes={allNodes} />
         ) : isCompositeType(node.type) ? (
             groupResult(node, runId)
         ) : def?.role === 'report' && result.outputs.report?.type === 'Report' ? (
@@ -1458,7 +1727,15 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
                     onChange={e => { fromTemplate(e.target.value); e.target.value = ''; }}
                 >
                     <option value="">Predefined workflows…</option>
-                    {PREDEFINED_WORKFLOWS.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                    <optgroup label="Built-in">
+                        {workflowEntries.filter(e => e.builtIn && !e.hidden).map(e => <option key={e.id} value={e.id} title={e.description}>{e.name}</option>)}
+                    </optgroup>
+                    {savedWorkflows.length > 0 && (
+                        <optgroup label="My workflows">
+                            {workflowEntries.filter(e => !e.builtIn).map(e => <option key={e.id} value={e.id} title={e.description}>{e.name}</option>)}
+                        </optgroup>
+                    )}
+                    <option value="__organize">Organize… (add the current one, rename, duplicate, delete)</option>
                 </select>
                 {recent.length > 0 && (
                     <select
@@ -1479,7 +1756,9 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
                 </button>
                 <input ref={fileInputRef} type="file" accept=".json,application/json" className="hidden"
                     onChange={e => { const f = e.target.files?.[0]; if (f) load(f); e.target.value = ''; }} />
-                <button className={button} onClick={save}><Save className="w-4 h-4" /> Save</button>
+                <button className={button} onClick={save} title="Download the workflow as a file (.workflow.json), to share or archive it; Load reads it back">
+                    <Download className="w-4 h-4" /> Export
+                </button>
                 <button className={button} onClick={clearCache} disabled={running}
                     title="Forget the stored results of every block, so the next Run recomputes everything">
                     <Eraser className="w-4 h-4" /> Clear cache
@@ -1501,6 +1780,84 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
                 )}
             </div>
 
+            {organizing && (
+                <div className="p-3 rounded border bg-white text-sm space-y-3">
+                    <div className="flex items-center justify-between">
+                        <div className="font-semibold">Predefined workflows</div>
+                        <button className="text-gray-500 hover:text-gray-800" title="Close" onClick={() => { setOrganizing(false); setEditingEntry(null); setDeletingEntry(null); }}>
+                            <X className="w-4 h-4" />
+                        </button>
+                    </div>
+                    <div className="p-2 rounded bg-gray-50 border space-y-1.5">
+                        <div className="font-medium">Add the current workflow</div>
+                        <div className="flex flex-wrap gap-2">
+                            <input className="border rounded px-2 py-1 w-64" placeholder="Name (unique)" value={saveDraft.name}
+                                onChange={e => setSaveDraft(d => ({ ...d, name: e.target.value }))} />
+                            <input className="border rounded px-2 py-1 flex-1 min-w-[16rem]" placeholder="Description: what it does, on which data" value={saveDraft.description}
+                                onChange={e => setSaveDraft(d => ({ ...d, description: e.target.value }))} />
+                            <button className={button} onClick={saveCurrentAsPredefined}
+                                disabled={workflow.nodes.length === 0 || !!workflowNameProblem(saveDraft.name, saveDraft.description, workflowEntries)}>
+                                <Save className="w-4 h-4" /> Add
+                            </button>
+                        </div>
+                        {workflow.nodes.length === 0
+                            ? <p className="text-xs text-gray-500">The canvas is empty: nothing to add.</p>
+                            : workflowNameProblem(saveDraft.name, saveDraft.description, workflowEntries) && (saveDraft.name || saveDraft.description) &&
+                              <p className="text-xs text-amber-700">{workflowNameProblem(saveDraft.name, saveDraft.description, workflowEntries)}</p>}
+                        <p className="text-xs text-gray-500">Kept in this browser, with its groups and its Data files. Export gives a file to share.</p>
+                    </div>
+                    <div className="divide-y border rounded">
+                        {workflowEntries.map(entry => {
+                            const editing = editingEntry?.id === entry.id ? editingEntry : null;
+                            const problem = editing && workflowNameProblem(editing.name, editing.description, workflowEntries, entry.id);
+                            return (
+                                <div key={entry.id} className={`p-2 flex flex-wrap items-center gap-2 ${entry.hidden ? 'opacity-50' : ''}`}>
+                                    {editing ? (
+                                        <div className="flex-1 min-w-[16rem] space-y-1">
+                                            <div className="flex flex-wrap gap-2">
+                                                <input className="border rounded px-2 py-1 w-64" value={editing.name}
+                                                    onChange={e => setEditingEntry({ ...editing, name: e.target.value })} />
+                                                <input className="border rounded px-2 py-1 flex-1 min-w-[16rem]" value={editing.description}
+                                                    onChange={e => setEditingEntry({ ...editing, description: e.target.value })} />
+                                            </div>
+                                            {problem && <p className="text-xs text-amber-700">{problem}</p>}
+                                        </div>
+                                    ) : (
+                                        <div className="flex-1 min-w-[16rem]">
+                                            <span className="font-medium">{entry.name}</span>
+                                            <span className="ml-2 text-[10px] uppercase text-gray-400">{entry.builtIn ? (entry.hidden ? 'built-in, hidden' : 'built-in') : 'mine'}</span>
+                                            <div className="text-xs text-gray-500">{entry.description}</div>
+                                        </div>
+                                    )}
+                                    {editing ? (<>
+                                        <button className={button} disabled={!!problem}
+                                            onClick={() => { setSavedWorkflows(list => renameWorkflow(list, entry.id, editing.name, editing.description)); setEditingEntry(null); }}>Save</button>
+                                        <button className={button} onClick={() => setEditingEntry(null)}>Cancel</button>
+                                    </>) : deletingEntry === entry.id ? (<>
+                                        <span className="text-xs text-red-700">Delete “{entry.name}” from this browser? This cannot be undone.</span>
+                                        <button className="px-2 py-1 rounded bg-red-600 text-white text-xs"
+                                            onClick={() => { setSavedWorkflows(list => deleteWorkflow(list, entry.id)); setDeletingEntry(null); }}>Delete</button>
+                                        <button className={button} onClick={() => setDeletingEntry(null)}>Cancel</button>
+                                    </>) : (<>
+                                        <button className={button} disabled={running || entry.hidden} onClick={() => fromTemplate(entry.id)}>Open</button>
+                                        <button className={button} onClick={() => duplicateEntry(entry)} title="A copy in My workflows, which you can rename and change">Duplicate</button>
+                                        {entry.builtIn ? (
+                                            <button className={button}
+                                                onClick={() => setHiddenBuiltIns(h => entry.hidden ? h.filter(x => x !== entry.id) : [...h, entry.id])}
+                                                title={entry.hidden ? 'Show it in the list again' : 'Built-in workflows cannot be deleted: hide it from the list'}>
+                                                {entry.hidden ? 'Show' : 'Hide'}
+                                            </button>
+                                        ) : (<>
+                                            <button className={button} onClick={() => setEditingEntry({ id: entry.id, name: entry.name, description: entry.description })}>Rename</button>
+                                            <button className={button} onClick={() => setDeletingEntry(entry.id)}><Trash2 className="w-4 h-4" /> Delete</button>
+                                        </>)}
+                                    </>)}
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
             {pendingReplace && (
                 <div className="flex items-center gap-3 p-2 rounded bg-amber-50 border border-amber-200 text-sm">
                     <span>
@@ -1637,10 +1994,11 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
                             </>}
                         </div>
                     ))}
-                    {!opened && <p className="text-[11px] text-gray-500">Drag a block onto the canvas, or click it. Cmd/Ctrl-click or Shift-drag on the canvas selects several blocks. Double-click a group to look inside.</p>}
+                    {!opened && <p className="text-[11px] text-gray-500">Drag a block onto the canvas, or click it. Cmd/Ctrl-click adds a block to the selection; Shift + drag on the canvas draws a rectangle that selects every block it touches. Double-click a group to look inside.</p>}
                 </div>
 
                 <div ref={canvasRef} className={`flex-1 relative flex flex-col ${opened ? 'bg-indigo-50/60' : ''}`}
+                    onMouseMove={e => { if (e.shiftKey !== shiftHeld) setShiftHeld(e.shiftKey); }}
                     onDrop={opened ? undefined : onDrop}
                     onDragOver={e => { if (opened) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }}>
                     {opened && openLevels && (
@@ -1712,6 +2070,10 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
                         deleteKeyCode={['Backspace', 'Delete']}
                         snapToGrid={snap}
                         snapGrid={[GRID, GRID]}
+                        // Shift + drag: a rectangle selecting every block it touches
+                        selectionOnDrag={shiftHeld}
+                        panOnDrag={!shiftHeld}
+                        selectionMode={SelectionMode.Partial}
                     >
                         <Background gap={GRID} />
                         <Controls showInteractive={false}>
@@ -1855,6 +2217,38 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
                                     </span>
                                 </label>
 
+                                {isCompositeType(selected.type) && (() => {
+                                    const views = groupViews(selected, workflow.composites ?? [], isViewType);
+                                    if (views.length < 2) return null;
+                                    const setOrder = (keys: string[]) => updateNode(selected.id, n => ({ ...n, presentationParams: { ...n.presentationParams, [VIEW_ORDER_KEY]: keys } }));
+                                    return (
+                                        <div className="space-y-1 pt-1 border-t">
+                                            <div className="flex items-center justify-between">
+                                                <span className="text-xs font-medium text-gray-700">Views order (in the result)</span>
+                                                {Array.isArray(selected.presentationParams?.[VIEW_ORDER_KEY]) && (
+                                                    <button className="text-[11px] text-blue-700 hover:underline" title="Back to the order of the views inside the group (top to bottom)"
+                                                        onClick={() => updateNode(selected.id, n => { const { [VIEW_ORDER_KEY]: _, ...rest } = n.presentationParams; return { ...n, presentationParams: rest }; })}>
+                                                        Reset
+                                                    </button>
+                                                )}
+                                            </div>
+                                            {views.map((v, k) => (
+                                                <div key={v.key} className="flex items-center gap-1 text-xs border rounded px-1.5 py-0.5 bg-gray-50">
+                                                    <span className="text-gray-400 w-4">{k + 1}.</span>
+                                                    <span className="flex-1 truncate" title={[...v.path, v.node.label || registry.get(v.node.type)?.title].join(' › ')}>
+                                                        {v.path.length > 0 && <span className="text-gray-400">{v.path.join(' › ')} › </span>}
+                                                        {v.node.label || registry.get(v.node.type)?.title}
+                                                    </span>
+                                                    <button className="px-1 text-gray-500 hover:text-gray-900 disabled:opacity-30" disabled={k === 0}
+                                                        title="Move up" onClick={() => setOrder(moveView(views, k, -1))}>↑</button>
+                                                    <button className="px-1 text-gray-500 hover:text-gray-900 disabled:opacity-30" disabled={k === views.length - 1}
+                                                        title="Move down" onClick={() => setOrder(moveView(views, k, 1))}>↓</button>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    );
+                                })()}
+
                                 {selectedDef && isCompositeType(selected.type) && (() => {
                                     const own = selectedDef.params.filter(p => p.scope === 'scientific' && p.kind !== 'object');
                                     if (own.length === 0) return null;
@@ -1922,7 +2316,7 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
                                 {selectedDef && !isCompositeType(selected.type) && (() => {
                                     const scientific = paramsWithDefaults(selectedDef, selected, 'scientific');
                                     const presentation = paramsWithDefaults(selectedDef, selected, 'presentation');
-                                    const sciParams = selectedDef.params.filter(p => p.scope === 'scientific');
+                                    const sciParams = selectedDef.params.filter(p => p.scope === 'scientific' && p.kind !== 'object');
                                     const presParams = selectedDef.params.filter(p => p.scope === 'presentation' && p.kind !== 'object');
                                     return (
                                         <>
@@ -1936,6 +2330,33 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
                                                     {p.help && <div className="text-[11px] text-gray-400 mt-0.5">{p.help}</div>}
                                                 </div>
                                             ))}
+                                            {selected.type === 'inversion' && (
+                                                <div className="space-y-1 pt-1 border-t">
+                                                    <div className="text-xs font-medium text-gray-700">Colour (in comparisons, and on the canvas)</div>
+                                                    <div className="flex flex-wrap items-center gap-1">
+                                                        {RESULT_COLORS.map(c => (
+                                                            <button key={c} title={c} onClick={() => updateNode(selected.id, n => ({ ...n, presentationParams: { ...n.presentationParams, color: c } }))}
+                                                                className={`w-5 h-5 rounded border ${blockColor(workflow.nodes, selected.id) === c ? 'ring-2 ring-offset-1 ring-gray-700' : ''}`}
+                                                                style={{ background: c }} />
+                                                        ))}
+                                                        <input type="color" title="Another colour" className="w-6 h-6 p-0 border rounded"
+                                                            value={blockColor(workflow.nodes, selected.id) ?? '#000000'}
+                                                            onChange={e => updateNode(selected.id, n => ({ ...n, presentationParams: { ...n.presentationParams, color: e.target.value } }))} />
+                                                    </div>
+                                                </div>
+                                            )}
+                                            {selected.type === 'view.compare' && (
+                                                <CompareItemsEditor value={selected.presentationParams?.items} settings={selected.presentationParams?.itemSettings}
+                                                    onChange={ids => updateNode(selected.id, n => ({ ...n, presentationParams: { ...n.presentationParams, items: ids } }))}
+                                                    onSettings={(id, v) => updateNode(selected.id, n => ({
+                                                        ...n, presentationParams: { ...n.presentationParams, itemSettings: { ...(n.presentationParams?.itemSettings ?? {}), [id]: v } },
+                                                    }))} />
+                                            )}
+                                            {selected.type === 'report.custom' && (
+                                                <CustomSectionsEditor reportId={selected.id} workflow={workflow} registry={registry}
+                                                    value={(scientific.sections ?? {}) as CustomSections}
+                                                    onChange={v => updateNode(selected.id, n => ({ ...n, scientificParams: { ...n.scientificParams, sections: v } }))} />
+                                            )}
                                             {presParams.length > 0 && <div className="text-xs font-medium text-gray-700 pt-1 border-t">Display</div>}
                                             {presParams.map(p => (
                                                 <div key={p.key}>

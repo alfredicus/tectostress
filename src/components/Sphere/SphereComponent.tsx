@@ -119,7 +119,7 @@ function trendPlungeToVector(trend: number, plunge: number): number[] {
  * Plane normal for a data row, in the geographic frame (E, N, Up).
  * Accepts either trend/plunge (already a pole) or strike/dip[/dip direction].
  */
-function normalFromRow(row: any): number[] | null {
+export function normalFromRow(row: any): number[] | null {
     const trend = parseFloat(row.trend);
     const plunge = parseFloat(row.plunge);
     if (!isNaN(trend) && !isNaN(plunge)) {
@@ -450,7 +450,8 @@ const SphereComponent: React.FC<BaseVisualizationProps<SphereCompState> & {
         const w = Math.max(mount.clientWidth, 100);
         const h = Math.max(mount.clientHeight, 100);
 
-        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        // preserveDrawingBuffer: the picture can be copied, e.g. into a custom report (§18)
+        const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
         renderer.setPixelRatio(window.devicePixelRatio);
         renderer.setSize(w, h);
         mount.appendChild(renderer.domElement);
