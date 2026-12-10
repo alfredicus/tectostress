@@ -38,6 +38,10 @@ export interface StressSolution {
     stressRatio: number;
     misfit: number;
     misfitCriterion?: 'ANGLE' | 'DOT';
+    /** Share of the data (best fitted, %) the minimised misfit covers; absent: all of them */
+    misfitKeepPercent?: number;
+    /** Number of data (the best fitted) the minimised misfit covers; absent: all of them */
+    misfitKeepCount?: number;
     stressTensorSolution: number[][];
     rotationMatrixW?: number[][];   // W_rot (3×3) — source of truth for Euler angles
     elapsedMs?: number;

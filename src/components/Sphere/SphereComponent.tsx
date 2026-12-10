@@ -12,8 +12,11 @@
 // with e1/e2/e3 the eigenvectors of the solution, e1 the most compressive axis — the same
 // mapping the Mohr diagram uses.
 //
-// Three.js display uses the slip-lines convention (X, Y, Z) = (frame.y, frame.z, frame.x),
-// i.e. σ3 to the right, σ2 up, σ1 towards the viewer.
+// The curves are always computed in that principal frame. The screen shows, by default, the
+// geographic frame: Up at the top, East to the right, South towards the viewer, so data and
+// tensor are seen in space as in a block diagram. The setting "Orientation" can show instead the
+// slip-lines convention (X, Y, Z) = (frame.y, frame.z, frame.x): σ3 to the right, σ2 up, σ1
+// towards the viewer (every regime then looks strike-slip, since σ2 is always vertical).
 //
 // Both reference frames are drawn: the principal axes (solid, coloured, σ₁/σ₂/σ₃) and the
 // geographic triad (dashed, N/S — E/W — Up/Down) obtained by pushing (1,0,0), (0,1,0), (0,0,1)
@@ -116,7 +119,7 @@ function trendPlungeToVector(trend: number, plunge: number): number[] {
  * Plane normal for a data row, in the geographic frame (E, N, Up).
  * Accepts either trend/plunge (already a pole) or strike/dip[/dip direction].
  */
-function normalFromRow(row: any): number[] | null {
+export function normalFromRow(row: any): number[] | null {
     const trend = parseFloat(row.trend);
     const plunge = parseFloat(row.plunge);
     if (!isNaN(trend) && !isNaN(plunge)) {
@@ -268,6 +271,13 @@ function readStressFrame(files: any[]): { e1: number[]; e2: number[]; e3: number
     };
 }
 
+/**
+ * Frame used when there is no stress solution: (e1, e3, e2) = (South, East, Up), so that the
+ * display (X, Y, Z) = (e3, e2, e1) shows East to the right, Up at the top and South towards the
+ * viewer. Right-handed (e1 × e3 = e2), like a principal frame.
+ */
+const GEOGRAPHIC_FRAME = { e1: [0, -1, 0], e2: [0, 0, 1], e3: [1, 0, 0], R: 0.5 };
+
 /** '#rrggbb' → 0xrrggbb for three.js. */
 function hexToInt(color: string): number {
     return parseInt(color.replace('#', ''), 16);
@@ -298,15 +308,27 @@ const MOHR_MARGIN = { left: 40, right: 48, top: 22, bottom: 30 };
 // STRESS SPHERE COMPONENT
 // ============================================================================
 
-const SphereComponent: React.FC<BaseVisualizationProps<SphereCompState> & { autoEnable?: boolean }> = ({
+const SphereComponent: React.FC<BaseVisualizationProps<SphereCompState> & {
+    autoEnable?: boolean;
+    /**
+     * Optional grouping replacing the data types: a row field (e.g. `misfit_class`, the kept and
+     * rejected populations after a Misfit filter, §14.4), and each value's label and colour
+     */
+    groupField?: string;
+    groupStyles?: Record<string, { label: string; color: string }>;
+}> = ({
     files,
     width = 600,
     height = 600,
     title = "Stress Sphere",
     state,
     onStateChange,
-    autoEnable = false
+    autoEnable = false,
+    groupField,
+    groupStyles,
 }) => {
+    const keyOfRow = (row: any): string =>
+        groupField && row?.[groupField] != null ? String(row[groupField]) : groupOf(row.type);
     const mountRef = useRef<HTMLDivElement>(null);
     const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
     const sceneRef = useRef<THREE.Scene | null>(null);
@@ -377,20 +399,22 @@ const SphereComponent: React.FC<BaseVisualizationProps<SphereCompState> & { auto
             if (!Array.isArray(rows)) return;
             rows.forEach((row: any) => {
                 if (row?.type == null || !normalFromRow(row)) return;
-                const g = groupOf(row.type);
+                const g = keyOfRow(row);
                 counts.set(g, (counts.get(g) ?? 0) + 1);
             });
         });
         return Array.from(counts, ([key, count]) => ({ key, count }));
-    }, [files]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [files, groupField]);
 
     const colorFor = (key: string): string => {
         if (settings.typeColors[key]) return settings.typeColors[key];
+        if (groupStyles?.[key]) return groupStyles[key].color;
         if (SPHERE_TYPE_COLORS[key]) return SPHERE_TYPE_COLORS[key];
         const idx = groups.findIndex(g => g.key === key);
         return SPHERE_FALLBACK_COLORS[(idx < 0 ? 0 : idx) % SPHERE_FALLBACK_COLORS.length];
     };
-    const labelFor = (key: string): string => SPHERE_TYPE_LABELS[key] ?? beautifyName(key);
+    const labelFor = (key: string): string => groupStyles?.[key]?.label ?? SPHERE_TYPE_LABELS[key] ?? beautifyName(key);
 
     const stressFrame = useMemo(() => readStressFrame(files as any[]), [files]);
 
@@ -426,7 +450,8 @@ const SphereComponent: React.FC<BaseVisualizationProps<SphereCompState> & { auto
         const w = Math.max(mount.clientWidth, 100);
         const h = Math.max(mount.clientHeight, 100);
 
-        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        // preserveDrawingBuffer: the picture can be copied, e.g. into a custom report (§18)
+        const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
         renderer.setPixelRatio(window.devicePixelRatio);
         renderer.setSize(w, h);
         mount.appendChild(renderer.domElement);
@@ -542,29 +567,40 @@ const SphereComponent: React.FC<BaseVisualizationProps<SphereCompState> & { auto
         });
         content.clear();
 
-        if (!stressFrame) {
-            setStats(null);
-            setFieldRange(null);
-            setMohr(null);
-            if (surfaceRef.current) surfaceRef.current.visible = true;
-            return;
-        }
+        // Without a stress solution (measured data only), the data are drawn in the geographic
+        // frame alone: nothing depends on a tensor except the field, the curves, the principal
+        // axes, the Mohr diagram and the predicted striations, which are left out.
+        const solved = stressFrame !== null;
 
         const pixelW = renderer.domElement.clientWidth;
         const pixelH = renderer.domElement.clientHeight;
 
-        /** Frame coordinates → three.js display coordinates, as in the slip-lines app. */
-        const toDisplay = (v: THREE.Vector3): THREE.Vector3 => new THREE.Vector3(v.y, v.z, v.x);
-
-        /** Geographic (E, N, Up) → principal frame (σ1, σ3, σ2), the frame sphere_utils works in. */
-        const { e1, e2, e3, R } = stressFrame;
+        /**
+         * Geographic (E, N, Up) → principal frame (σ1, σ3, σ2), the frame sphere_utils works in.
+         * Unsolved, the geographic frame itself, oriented so the display shows East to the right,
+         * Up at the top and South towards the viewer.
+         */
+        const { e1, e2, e3, R } = stressFrame ?? GEOGRAPHIC_FRAME;
         const toFrame = (n: number[]): Point3D => ({ x: dot3(n, e1), y: dot3(n, e3), z: dot3(n, e2) });
+        /** Principal frame → geographic (E, N, Up): e1, e3, e2 are orthonormal */
+        const frameToGeo = (f: Point3D): number[] => [0, 1, 2].map(k => f.x * e1[k] + f.y * e3[k] + f.z * e2[k]);
 
-        /** …and on to display coordinates. */
-        const toSphere = (n: number[]): THREE.Vector3 => {
-            const f = toFrame(n);
-            return toDisplay(new THREE.Vector3(f.x, f.y, f.z)).normalize();
+        // Screen: geographic by default (Up at the top, East to the right, South towards the
+        // viewer), so data and tensor are seen as in space; or the principal frame of the
+        // slip-lines app (σ3 to the right, σ2 at the top, σ1 towards the viewer). The curves are
+        // computed in the principal frame either way: only the picture turns.
+        const principalView = settings.orientation === 'principal';
+        const frameToDisplay = (f: Point3D): THREE.Vector3 => {
+            if (principalView) return new THREE.Vector3(f.y, f.z, f.x);
+            const g = frameToGeo(f);
+            return new THREE.Vector3(g[0], g[2], -g[1]);
         };
+        const displayToFrame = (p: Point3D): Point3D => principalView
+            ? { x: p.z, y: p.x, z: p.y }
+            : toFrame([p.x, -p.z, p.y]);
+
+        /** Geographic vector → display direction */
+        const toSphere = (n: number[]): THREE.Vector3 => frameToDisplay(toFrame(n)).normalize();
 
         const addFatLine = (points: THREE.Vector3[], color: string, lineWidth: number) => {
             if (points.length < 2) return;
@@ -625,7 +661,7 @@ const SphereComponent: React.FC<BaseVisualizationProps<SphereCompState> & { auto
                 const pts: THREE.Vector3[] = [];
                 for (let i = 0; i < x.length; i++) {
                     if (!isFinite(x[i]) || !isFinite(y[i]) || !isFinite(z[i])) return;
-                    pts.push(new THREE.Vector3(y[i] * 1.001, z[i] * 1.001, x[i] * 1.001));
+                    pts.push(frameToDisplay({ x: x[i], y: y[i], z: z[i] }).multiplyScalar(1.001));
                 }
                 addFatLine(pts, color, lineWidth);
             });
@@ -641,18 +677,16 @@ const SphereComponent: React.FC<BaseVisualizationProps<SphereCompState> & { auto
         // ── Normal-stress field: filled iso-contour bands on the surface ─────
         //
         // σn is sampled at every vertex of the sphere mesh and banded by keplerlit's marching
-        // triangles. The mesh lives in display coordinates (X, Y, Z) = (σ3, σ2, σ1), so the
-        // principal values are passed in that same order — otherwise the bands would not line up
-        // with the analytic equipotential curves.
+        // triangles. Each mesh vertex (display coordinates) is taken back to the principal frame
+        // and passed in the order (σ3, σ2, σ1) with the principal values in that same order —
+        // otherwise the bands would not line up with the analytic equipotential curves.
         const sphereGeometry = sphereGeometryRef.current;
-        if (settings.showNormalStressField && sphereGeometry) {
+        if (solved && settings.showNormalStressField && sphereGeometry) {
             const position = sphereGeometry.attributes.position;
             const scalarField: number[] = [];
             for (let i = 0; i < position.count; i++) {
-                scalarField.push(getEquipotentialPoint(
-                    { x: position.getX(i), y: position.getY(i), z: position.getZ(i) },
-                    S3_REF, S2, S1_REF
-                ));
+                const f = displayToFrame({ x: position.getX(i), y: position.getY(i), z: position.getZ(i) });
+                scalarField.push(getEquipotentialPoint({ x: f.y, y: f.z, z: f.x }, S3_REF, S2, S1_REF));
             }
 
             const minVal = Math.min(...scalarField);
@@ -729,7 +763,7 @@ const SphereComponent: React.FC<BaseVisualizationProps<SphereCompState> & { auto
         /** Frame point → (Fn, Fτ), with the λ order the curve generators were given. */
         const toMohr = (p: Point3D) => getMohrPoint(p, S1_REF, S3_REF, S2);
 
-        if (settings.showEquipotential) {
+        if (solved && settings.showEquipotential) {
             const equipotentials = settings.useParametricEquipotentials
                 ? generateEquipotentialsParametric(S1_REF, S3_REF, S2, config)
                 : generateEquipotentialsBinary(S1_REF, S3_REF, S2, config);
@@ -758,12 +792,12 @@ const SphereComponent: React.FC<BaseVisualizationProps<SphereCompState> & { auto
             });
         }
 
-        if (settings.showSpecialEquipotential) {
+        if (solved && settings.showSpecialEquipotential) {
             const meridians = generateSpecialEquipotentialMeridian(S1_REF, S3_REF, S2, { curveResolution: 500 });
             addCurves(meridians, settings.specialEquipotentialColor, settings.curveLineWidth);
         }
 
-        if (settings.showSlipLines) {
+        if (solved && settings.showSlipLines) {
             const slipLines = generateSlipLines(S1_REF, S3_REF, S2, config);
             addCurves(slipLines, settings.slipLineColor, settings.curveLineWidth);
 
@@ -777,10 +811,10 @@ const SphereComponent: React.FC<BaseVisualizationProps<SphereCompState> & { auto
             });
         }
 
-        if (settings.showStressAxes) {
+        if (solved && settings.showStressAxes) {
             const axes: PrincipalAxis[] = generatePrincipalAxes(S1_REF, S3_REF, S2);
             axes.forEach(axis => {
-                const dir = toDisplay(new THREE.Vector3(axis.axis.x, axis.axis.y, axis.axis.z));
+                const dir = frameToDisplay({ x: axis.axis.x, y: axis.axis.y, z: axis.axis.z });
                 const material = new THREE.LineBasicMaterial({ color: axis.colorHex });
                 // The frame axes are (x, y, z) = (σ1, σ3, σ2). A principal axis has no sense of
                 // direction, so both of its ends carry the same name.
@@ -896,7 +930,7 @@ const SphereComponent: React.FC<BaseVisualizationProps<SphereCompState> & { auto
                 if (!normal) return;
 
                 total++;
-                const group = groupOf(row.type);
+                const group = keyOfRow(row);
                 if (settings.hiddenTypes[group]) return;
 
                 const pole = toSphere(normal);
@@ -906,7 +940,7 @@ const SphereComponent: React.FC<BaseVisualizationProps<SphereCompState> & { auto
 
                 // Same plane, seen in the Mohr diagram: one point per measured orientation.
                 // n and −n give the same (σn, τ), so the antipodal copy would land on top of it.
-                const { sigma_n, tau } = toMohr(toFrame(normal));
+                const { sigma_n, tau } = solved ? toMohr(toFrame(normal)) : { sigma_n: NaN, tau: NaN };
                 if (isFinite(sigma_n) && isFinite(tau)) {
                     mohrPoints.push({ sigma: sigma_n, tau, color: colorFor(group), label });
                 }
@@ -914,20 +948,19 @@ const SphereComponent: React.FC<BaseVisualizationProps<SphereCompState> & { auto
                 // A plane's normal points both ways — n and −n describe the same plane — so each
                 // datum is drawn at both ends of its diameter by default, which keeps a copy of
                 // everything in view whichever way the sphere is turned. Failing that it can be
-                // folded into the σ2 > 0 half-space (display Y is the σ2 axis: toDisplay maps
-                // frame z → Y).
+                // folded into the σ2 > 0 half-space (σ2 component of the normal, frame z).
                 //
                 // The traction is linear in n, hence F_τ(−n) = −F_τ(n): the striation of the far
                 // copy has to be reversed too, which is what keeps its sense of movement
                 // consistent with the slip lines running past it there.
-                const folded = settings.foldToPositiveSigma2 && pole.y < 0 ? -1 : 1;
+                const folded = settings.foldToPositiveSigma2 && toFrame(normal).z < 0 ? -1 : 1;
                 const copies = settings.plotDataBothSides ? [1, -1] : [folded];
 
                 const measuredRaw = settings.showMeasuredStriations
                     ? striationFromRow(row, normal)
                     : null;
                 const measuredDir = measuredRaw ? toSphere(measuredRaw) : null;
-                const predictedDir = settings.showPredictedStriations && Array.isArray(row.predicted_striation)
+                const predictedDir = solved && settings.showPredictedStriations && Array.isArray(row.predicted_striation)
                     ? toSphere(row.predicted_striation)
                     : null;
 
@@ -972,6 +1005,10 @@ const SphereComponent: React.FC<BaseVisualizationProps<SphereCompState> & { auto
         });
 
         setStats({ total, poles, measured, predicted });
+        if (!solved) {
+            setMohr(null);
+            return;
+        }
         setMohr({
             sigmaRef: [S1_REF, S2, S3_REF],
             isoLines: mohrIso,
@@ -979,7 +1016,8 @@ const SphereComponent: React.FC<BaseVisualizationProps<SphereCompState> & { auto
             points: mohrPoints
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [files, stressFrame, settings]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [files, stressFrame, settings, groupField, groupStyles]);
 
     // ── Panels ───────────────────────────────────────────────────────────────
 
@@ -1056,8 +1094,9 @@ const SphereComponent: React.FC<BaseVisualizationProps<SphereCompState> & { auto
 
             {!stressFrame && (
                 <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded p-2">
-                    No stress solution attached to these files — run an inversion to draw the slip
-                    lines and place the data in the principal frame.
+                    Measured data, no stress solution yet: the data are shown in the geographic frame.
+                    Connect an inversion result to draw the slip lines, the principal axes and the
+                    Mohr diagram.
                 </p>
             )}
         </div>
@@ -1372,6 +1411,17 @@ const SphereComponent: React.FC<BaseVisualizationProps<SphereCompState> & { auto
                             />
                         </label>
                     )}
+                    <label className="flex items-center justify-between">
+                        <span className="text-sm">Orientation</span>
+                        <select
+                            value={settings.orientation}
+                            onChange={e => updateSettings({ orientation: e.target.value as SphereSettings['orientation'] })}
+                            className="text-sm border rounded px-1 py-0.5"
+                        >
+                            <option value="geographic">Geographic (Up at the top)</option>
+                            <option value="principal">Principal frame (σ₂ at the top)</option>
+                        </select>
+                    </label>
                     <label className="flex items-center justify-between">
                         <span className="text-sm">Show Stress Axes (σ₁ σ₂ σ₃)</span>
                         <input

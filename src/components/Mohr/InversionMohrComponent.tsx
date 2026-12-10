@@ -29,7 +29,8 @@ import { MohrCircle } from './MohrCircle';
 import { StressSolution } from '../types';
 import { useSettings } from '../Settings/SettingsContext';
 import StablePlotWithSettings from '../PlotWithSettings';
-import { beautifyName, TypeSynonyms } from '@/utils';
+import { beautifyName } from '@/utils';
+import { FALLBACK_COLORS, groupOf, TYPE_COLORS, TYPE_LABELS } from './dataTypeColors';
 
 // ─── Default canvas size ──────────────────────────────────────────────────────
 const BASE_WIDTH  = 820;   // px  ← edit here to resize
@@ -44,31 +45,17 @@ const ZOOM_MAX  = 3.0;
 interface InversionMohrComponentProps {
     solution: StressSolution;
     data: Data[];
+    /**
+     * Optional grouping replacing the data types, e.g. the kept and rejected populations after a
+     * Misfit filter (§14.4): datum → group key, and each group's label and colour
+     */
+    groupByDatum?: Map<Data, string>;
+    groupStyles?: Record<string, { label: string; color: string }>;
+    /** Data left out (rejected by a Misfit filter, not fitted by the inversion): drawn hollow, dashed */
+    dashedData?: Set<Data>;
 }
 
-// ─── Per-type display colours ─────────────────────────────────────────────────
-//
-// Data carry their raw type string ("striated plane", "extension fracture", …), so they are
-// mapped through TypeSynonyms to the canonical group that owns the colour. Anything that matches
-// no group keeps its own name and is coloured from the fallback palette.
-
-const CANONICAL_TYPES = ['fault', 'joint', 'stylolite', 'dilation band', 'compaction band'];
-
-const TYPE_COLORS: Record<string, string> = {
-    fault:              '#e74c3c',
-    joint:              '#3498db',
-    stylolite:          '#27ae60',
-    'dilation band':    '#8e44ad',
-    'compaction band':  '#0097a7',
-};
-const TYPE_LABELS: Record<string, string> = {
-    fault:              'Faults',
-    joint:              'Joints',
-    stylolite:          'Stylolites',
-    'dilation band':    'Dilation bands',
-    'compaction band':  'Compaction bands',
-};
-const FALLBACK_COLORS = ['#f39c12', '#16a085', '#d35400', '#7f8c8d', '#c0392b'];
+// Per-type display colours: see dataTypeColors.ts (shared with Compare results)
 
 // ─── Display style ────────────────────────────────────────────────────────────
 
@@ -100,26 +87,16 @@ function dot3(a: number[], b: number[]): number {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
-/** Canonical group a datum belongs to, or its own beautified type when it matches none. */
-function groupOf(raw: unknown): string {
-    const t = String(raw ?? '').trim();
-    if (!t) return 'unknown';
-    for (const canonical of CANONICAL_TYPES) {
-        try {
-            if (TypeSynonyms.isSameType(canonical, t)) return canonical;
-        } catch {
-            // Canonical type missing from the synonym table — try the next one.
-        }
-    }
-    return beautifyName(t) || 'unknown';
-}
-
 // ─── Component ────────────────────────────────────────────────────────────────
 
 const InversionMohrComponent: React.FC<InversionMohrComponentProps> = ({
     solution,
     data,
+    groupByDatum,
+    groupStyles,
+    dashedData,
 }) => {
+    const keyOf = (d: Data): string => groupByDatum?.get(d) ?? groupOf((d as any).type);
     const containerRef = useRef<HTMLDivElement>(null);
     const [zoom, setZoom] = useState<number>(1.0);
     const [showDataPanel, setShowDataPanel] = useState<boolean>(false);
@@ -140,19 +117,21 @@ const InversionMohrComponent: React.FC<InversionMohrComponentProps> = ({
     const groups = useMemo(() => {
         const counts = new Map<string, number>();
         data.forEach(d => {
-            const g = groupOf((d as any).type);
+            const g = keyOf(d);
             counts.set(g, (counts.get(g) ?? 0) + 1);
         });
         return Array.from(counts, ([key, count]) => ({ key, count }));
-    }, [data]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [data, groupByDatum]);
 
     const colorFor = (key: string): string => {
         if (colorOverrides[key]) return colorOverrides[key];
+        if (groupStyles?.[key]) return groupStyles[key].color;
         if (TYPE_COLORS[key]) return TYPE_COLORS[key];
         const idx = groups.findIndex(g => g.key === key);
         return FALLBACK_COLORS[(idx < 0 ? 0 : idx) % FALLBACK_COLORS.length];
     };
-    const labelFor = (key: string): string => TYPE_LABELS[key] ?? beautifyName(key);
+    const labelFor = (key: string): string => groupStyles?.[key]?.label ?? TYPE_LABELS[key] ?? beautifyName(key);
 
     const plottedCount = groups
         .filter(g => !hiddenTypes[g.key])
@@ -243,10 +222,10 @@ const InversionMohrComponent: React.FC<InversionMohrComponentProps> = ({
         //   ⇒  σn = σ1·n_sig1² + σ3·n_sig3² + σ2·n_sig2²  ✓
         //   Same mapping for both conventions (axis directions identical, values differ).
 
-        const vectors: Array<{ n: [number, number, number]; color: string; label: string }> = [];
+        const vectors: Array<{ n: [number, number, number]; color: string; label: string; dashed?: boolean }> = [];
 
         for (const datum of data) {
-            const group = groupOf((datum as any).type);
+            const group = keyOf(datum);
             if (hiddenTypes[group]) continue;
 
             const nRaw = (datum as any).normal as number[] | undefined;
@@ -265,14 +244,14 @@ const InversionMohrComponent: React.FC<InversionMohrComponentProps> = ({
             const n3_Mohr = n_sig2;   // n3 slot → σ2
 
             const n: [number, number, number] = [n1_Mohr, n2_Mohr, n3_Mohr];
-            vectors.push({ n, color: colorFor(group), label: '' });
+            vectors.push({ n, color: colorFor(group), label: '', dashed: dashedData?.has(datum) });
         }
 
         mohr.setNormalVectors(vectors);
 
         return () => { container.innerHTML = ''; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [solution, data, effectiveWidth, effectiveHeight, isEngineer, hiddenTypes, colorOverrides, style]);
+    }, [solution, data, groupByDatum, groupStyles, dashedData, effectiveWidth, effectiveHeight, isEngineer, hiddenTypes, colorOverrides, style]);
 
     // ── Zoom ──────────────────────────────────────────────────────────────────
     const zoomIn  = () => setZoom(z => Math.min(ZOOM_MAX, Math.round((z + ZOOM_STEP) * 10) / 10));
@@ -357,7 +336,7 @@ const InversionMohrComponent: React.FC<InversionMohrComponentProps> = ({
             </div>
 
             <p className="text-xs text-gray-500">
-                {plottedCount} of {data.length} data plotted. Colours are set in the settings panel.
+                {plottedCount} of {data.length} data plotted{dashedData && dashedData.size > 0 ? ` · dashed: ${dashedData.size} left out (rejected or not fitted)` : ''}. Colours are set in the settings panel.
             </p>
         </div>
     );

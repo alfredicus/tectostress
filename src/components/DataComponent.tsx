@@ -8,7 +8,7 @@ import GridLayout, { Layout } from 'react-grid-layout';
 import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
 import { DataFile } from './DataFile';
-import { processCSV, ProcessCSVReturnType } from '../io/CSVParsing';
+import { isAliasColumn, processCSV, ProcessCSVReturnType } from '../io/CSVParsing';
 import {
     useVisualizationManager,
     AddVisualizationDialog,
@@ -23,6 +23,7 @@ import { matelles } from './data/matelles';
 import { synthetic_1 } from './data/synthetic-1';
 import { synthetic_2 } from './data/synthetic-2';
 import { synthetic_faults } from './data/synthetic-faults';
+import { synthetic_phases } from './data/synthetic-phases';
 
 interface DataComponentProps {
     files: DataFile[];
@@ -298,6 +299,7 @@ const DataComponent: React.FC<DataComponentProps> = ({
         synthetic_1,
         synthetic_2,
         synthetic_faults,
+        synthetic_phases,
         matelles
     };
 
@@ -669,7 +671,7 @@ const DataComponent: React.FC<DataComponentProps> = ({
                                                             backgroundColor: isDark ? '#1f2937' : '#ffffff'
                                                         }}
                                                     >
-                                                        {Object.entries(row).map(([name, value]) => (
+                                                        {Object.entries(row).filter(([name]) => !isAliasColumn(row, name)).map(([name, value]) => (
                                                             <TableCell
                                                                 key={name}
                                                                 style={{

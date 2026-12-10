@@ -89,9 +89,11 @@ interface Props {
     engine: any;       // HomogeneousEngine from inv.engine
     solution: StressSolution;
     misfitCriterion?: 'ANGLE' | 'DOT';
+    /** Compute at once, and again when the ranges change (comparisons and reports, which nobody clicks) */
+    autoCompute?: boolean;
 }
 
-const ParameterSpaceLandscapeComponent: React.FC<Props> = ({ data, engine, solution, misfitCriterion = 'ANGLE' }) => {
+const ParameterSpaceLandscapeComponent: React.FC<Props> = ({ data, engine, solution, misfitCriterion = 'ANGLE', autoCompute = false }) => {
     // When ANGLE criterion, stored costs are acos/π ∈ [0,1] → display in degrees (×180)
     const toDisplayMisfit = useCallback(
         (v: number) => misfitCriterion === 'ANGLE' ? v * 180 : v,
@@ -323,6 +325,16 @@ const ParameterSpaceLandscapeComponent: React.FC<Props> = ({ data, engine, solut
         setIsComputing(false);
     }, [data, engine, axes, ranges, outerN, innerN]);
 
+    // Automatic: once per configuration (never in a loop, even if a computation fails)
+    const autoDone = useRef<string | null>(null);
+    useEffect(() => {
+        if (!autoCompute || isComputing || grid || data.length === 0) return;
+        const config = JSON.stringify([axes, ranges, outerN, innerN]);
+        if (autoDone.current === config) return;
+        autoDone.current = config;
+        compute();
+    }, [autoCompute, isComputing, grid, data.length, axes, ranges, outerN, innerN, compute]);
+
     // ── Outer axis tick labels ────────────────────────────────────────────────
     const p3Labels = useMemo(() =>
         Array.from({ length: outerN }, (_, i) => {
@@ -336,11 +348,24 @@ const ParameterSpaceLandscapeComponent: React.FC<Props> = ({ data, engine, solut
             return v.toFixed(isAngle(axes[3]) ? 0 : 2) + PARAM_UNIT[axes[3]];
         }), [axes, ranges, outerN]);
 
-    const cellPx = Math.max(60, Math.min(140, Math.floor(560 / outerN)));
+    // Squares sized to the width available, so the grid never needs a horizontal scrollbar:
+    // what is left after the P4 labels (44), the colour bar (~60) and the gaps, shared by the squares
+    const rootRef = useRef<HTMLDivElement>(null);
+    const [availableWidth, setAvailableWidth] = useState(700);
+    useEffect(() => {
+        const el = rootRef.current;
+        if (!el) return;
+        const measure = () => setAvailableWidth(el.clientWidth || 700);
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, []);
+    const cellPx = Math.max(24, Math.min(140, Math.floor((availableWidth - 44 - 60 - 24) / outerN) - 4));
 
     // ── Render ────────────────────────────────────────────────────────────────
     return (
-        <div className="space-y-4">
+        <div ref={rootRef} className="space-y-4 min-w-0">
             <h4 className="text-xl font-semibold text-indigo-800">Parameter Space Landscape</h4>
 
             {/* Controls */}
@@ -475,7 +500,7 @@ const ParameterSpaceLandscapeComponent: React.FC<Props> = ({ data, engine, solut
 
             {/* Grid of heatmaps */}
             {grid && (
-                <div className="flex gap-3 overflow-auto">
+                <div className="flex gap-3">
 
                     {/* P4 axis: label + tick values */}
                     <div className="flex flex-col items-end" style={{ minWidth: 44 }}>

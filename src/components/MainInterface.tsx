@@ -1,7 +1,8 @@
 import React, { useState, useCallback } from 'react';
-import { Play, HelpCircle, Database, Settings, MapPin, SlidersHorizontal } from 'lucide-react';
+import { Play, HelpCircle, Database, Settings, MapPin, SlidersHorizontal, Workflow } from 'lucide-react';
 import HelpComponent from './HelpComponent';
 import RunComponent from './RunComponent';
+import WorkflowTab from './Workflow/WorkflowTab';
 import DataComponent from './DataComponent';
 import FieldRecordTab from './Field/FieldRecordTab';
 import ConfigTab from './Settings/ConfigTab';
@@ -270,8 +271,11 @@ const MainInterfaceContent = () => {
     const data_name   = "data";
     const doc_name    = "doc";
     const run_name    = "inversion";
+    const workflow_name = "workflow";
     const field_name  = "field";
     const config_name = "config";
+    /** Tabs shown but switched off for now (kept in the code): the Inversion tab, replaced by workflows */
+    const disabled_tabs = [run_name];
 
     // Help navigation: when a component requests to open a specific doc
     const [helpRequestedDoc, setHelpRequestedDoc] = useState<string | undefined>(undefined);
@@ -286,8 +290,9 @@ const MainInterfaceContent = () => {
     // ============================================================================
     return (
         <div className={containerClasses}>
-            <div className="container mx-auto px-4">
-                <div className="max-w-[98%] w-full mx-auto">
+            {/* The whole width of the screen: wide views (workflow, sphere, stereonets) need it */}
+            <div className="w-full px-4 lg:px-6">
+                <div className="w-full">
                     {/* Enhanced Header with Theme Controls */}
                     <div className={headerClasses}>
                         <div className="flex justify-between items-start mb-4">
@@ -392,11 +397,15 @@ const MainInterfaceContent = () => {
                     <div className={tabClasses}>
                         <nav className="flex -mb-px overflow-x-auto">
                             {/* Main tabs (left-aligned) */}
-                            {[data_name, field_name, run_name, doc_name].map((tab) => (
+                            {[data_name, workflow_name, field_name, doc_name, run_name].map((tab) => (
                                 <button
                                     key={tab}
                                     onClick={() => setActiveTab(tab)}
-                                    className={`py-2 px-4 font-medium transition-colors duration-200 whitespace-nowrap ${activeTab === tab
+                                    disabled={disabled_tabs.includes(tab)}
+                                    title={disabled_tabs.includes(tab) ? 'Not available for now: use the Workflow tab' : undefined}
+                                    className={`py-2 px-4 font-medium transition-colors duration-200 whitespace-nowrap ${disabled_tabs.includes(tab)
+                                        ? `cursor-not-allowed opacity-40 ${isDark ? 'text-gray-500' : 'text-gray-400'}`
+                                        : activeTab === tab
                                         ? `border-b-2 border-blue-500 ${isDark ? 'text-blue-400' : 'text-blue-600'}`
                                         : `${isDark ? 'text-gray-400 hover:text-gray-200' : 'text-gray-500 hover:text-gray-700'}`
                                         }`}
@@ -404,6 +413,7 @@ const MainInterfaceContent = () => {
                                     <div className="flex items-center gap-2">
                                         {tab === data_name  && <Database      className="w-4 h-4" />}
                                         {tab === run_name   && <Play          className="w-4 h-4" />}
+                                        {tab === workflow_name && <Workflow   className="w-4 h-4" />}
                                         {tab === field_name && <MapPin        className="w-4 h-4" />}
                                         {tab === doc_name   && <HelpCircle    className="w-4 h-4" />}
                                         {tab.charAt(0).toUpperCase() + tab.slice(1)}
@@ -460,6 +470,11 @@ const MainInterfaceContent = () => {
                                 onSolutionChange={handleStressAnalysisChange}
                                 onNavigateToHelp={handleNavigateToHelp}
                             />
+                        </div>
+
+                        {/* Workflows: alongside the other tabs (doc/workflow-spec.md) */}
+                        <div className="p-6" style={{ display: activeTab === workflow_name ? 'block' : 'none' }}>
+                            <WorkflowTab files={loadedFiles} onLoadFiles={fs => fs.forEach(handleFileLoaded)} />
                         </div>
 
                         <div style={{ display: activeTab === doc_name ? 'block' : 'none' }}>
