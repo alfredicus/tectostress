@@ -10,6 +10,7 @@ import { DataPayload, InversionResultPayload, Provenance, ReportDocument, Report
 import { createDefaultRegistry } from '../../workflow/blocks';
 import { ViewRenderer } from './WorkflowViews';
 import { compareHtml, COMPARE_STYLE } from './compareFigures';
+import { andersonianSvg } from './andersonianSvg';
 import { compareItems, summarizeResult } from '../../workflow/compare';
 import { ShowPopulation } from '../../workflow/populations';
 import { countRows } from '../../workflow/blocks/datasetUtils';
@@ -214,6 +215,7 @@ const DRAWING_VIEWS = ['view.sphere', 'view.mohr', 'view.rose', 'view.histogram'
 /** One view drawn for a report, as HTML (tables, SVG, or a picture of the 3-D sphere) */
 async function viewFigure(viewType: string, p: DataPayload, show: string): Promise<string | null> {
     if (viewType === 'view.summary' && p.type === 'InversionResult') return inversionSummary(p);
+    if (viewType === 'view.andersonian' && p.type === 'InversionResult') return andersonianSvg(p);
     if (viewType === 'view.stereonet') {
         return captureSvg(<StereonetComponent files={p.files} width={560} height={560} autoEnable={true} />, '[id^="stereonet-"] svg');
     }

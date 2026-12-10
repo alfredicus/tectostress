@@ -20,7 +20,7 @@ beforeEach(() => { restoreRandom = seedRandom(11); });
 afterEach(() => restoreRandom());
 
 function template(files = synthetic2Files(), threshold = 3): Workflow {
-    const wf = instantiateTemplate(PREDEFINED_WORKFLOWS[0]);
+    const wf = instantiateTemplate(PREDEFINED_WORKFLOWS.find(t => t.id === 'misfit-reinversion')!);
     wf.nodes.forEach(n => {
         if (n.type === 'data') n.scientificParams.files = files.map(fileRef);
         if (n.type === 'inversion') Object.assign(n.scientificParams, FAST_INVERSION);

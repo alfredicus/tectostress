@@ -6,7 +6,7 @@ const registry = createDefaultRegistry();
 
 describe('workflow files', () => {
     test('a saved workflow loads back identical', () => {
-        const wf = instantiateTemplate(PREDEFINED_WORKFLOWS[0]);
+        const wf = instantiateTemplate(PREDEFINED_WORKFLOWS.find(t => t.id === 'misfit-reinversion')!);
         wf.nodes[1].active = false;
         const { workflow, issues } = parseWorkflow(serializeWorkflow(wf), registry);
         expect(workflow).toEqual(JSON.parse(JSON.stringify(wf)));

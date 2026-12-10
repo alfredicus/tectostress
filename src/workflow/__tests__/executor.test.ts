@@ -23,7 +23,7 @@ function countingRegistry() {
 
 /** The predefined misfit / re-inversion workflow on the given files, with fast inversions */
 function templateWorkflow(files = synthetic2Files(), threshold = 10): Workflow {
-    const wf = instantiateTemplate(PREDEFINED_WORKFLOWS[0]);
+    const wf = instantiateTemplate(PREDEFINED_WORKFLOWS.find(t => t.id === 'misfit-reinversion')!);
     wf.nodes.forEach(n => {
         if (n.type === 'data') n.scientificParams.files = files.map(fileRef);
         if (n.type === 'inversion') Object.assign(n.scientificParams, FAST_INVERSION);

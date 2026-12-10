@@ -82,7 +82,7 @@ test('every view that draws one inversion result can be compared', () => {
             && b.inputs.some((p: any) => p.type === 'InversionResult' || p.type === 'Dataset'))
         .map((b: any) => b.type)
         // own plots of the comparison replace these
-        .filter((t: string) => !['view.misfit-histogram', 'view.mohr'].includes(t));
+        .filter((t: string) => !['view.misfit-histogram', 'view.mohr', 'view.andersonian'].includes(t));
     const ids = COMPARE_ITEMS.map((i: any) => i.id);
     resultViews.forEach((t: string) => expect([t, ids.includes(t)]).toEqual([t, true]));
 });

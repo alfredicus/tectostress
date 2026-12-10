@@ -97,7 +97,7 @@ describe('checks', () => {
     });
 
     test('only loops can hold such lists', () => {
-        const wf = instantiateTemplate(PREDEFINED_WORKFLOWS[0]);
+        const wf = instantiateTemplate(PREDEFINED_WORKFLOWS.find(t => t.id === 'misfit-reinversion')!);
         wf.nodes.find(n => n.type === 'misfit-filter')!.scientificParams.perIteration = { x: { threshold: [1] } };
         expect(errorsOf(wf)).toEqual([expect.stringMatching(/only blocks inside a ForLoop/)]);
     });

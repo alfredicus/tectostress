@@ -69,7 +69,7 @@ describe('generate report', () => {
     /** The predefined workflow, a misfit threshold that rejects some data, and a report of Inversion 2 */
     function withReport(params: Record<string, any> = {}): { wf: Workflow; files: ReturnType<typeof synthetic2Files> } {
         const files = synthetic2Files();
-        const wf = instantiateTemplate(PREDEFINED_WORKFLOWS[0]);
+        const wf = instantiateTemplate(PREDEFINED_WORKFLOWS.find(t => t.id === 'misfit-reinversion')!);
         wf.nodes.forEach(n => {
             if (n.type === 'data') n.scientificParams.files = files.map(fileRef);
             if (n.type === 'inversion') Object.assign(n.scientificParams, FAST_INVERSION);

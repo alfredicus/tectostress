@@ -165,6 +165,7 @@ export const COMPARE_ITEMS: CompareItem[] = [
     { id: 'axes', label: 'Principal axes (stereonet)', scope: 'each' },
     { id: 'misfit', label: 'Misfit histogram', scope: 'each' },
     { id: 'mohr', label: 'Mohr diagram (normalised)', scope: 'each' },
+    { id: 'andersonian', label: 'Andersonian landscape (R′, SHmax)', scope: 'each' },
     { id: 'view.summary', label: 'Inversion parameters', scope: 'each' },
     { id: 'view.stereonet', label: 'Stereonet of the data', scope: 'each' },
     { id: 'view.sphere', label: 'Sphere', scope: 'each' },
@@ -213,6 +214,10 @@ export const COMPARE_SETTINGS: Record<string, CompareSetting[]> = {
         { key: 'binWidth', label: 'Bin width', kind: 'number', default: 5, min: 1, max: 30, step: 1, unit: '°' },
         { key: 'maxAngle', label: 'Maximum misfit (x axis)', kind: 'number', default: 90, min: 10, max: 180, step: 5, unit: '°' },
         flag('mean', 'Mean misfit', true), flag('byType', 'One colour per data type (stacked)', false),
+    ],
+    andersonian: [
+        flag('shared', 'Same colour scale for every result', true), flag('solution', 'Solution of the inversion (●)', true),
+        flag('best', 'Least misfit (○)', true),
     ],
     mohr: [
         flag('fitted', 'Data fitted', true), flag('notFitted', 'Data not fitted (dashed)', false),

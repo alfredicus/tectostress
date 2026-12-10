@@ -81,6 +81,7 @@ export function blockCategory(def: BlockDefinition | undefined): {
 /** Tooltip of an input: what it accepts, and what the block does with each kind */
 export function inputTooltip(port: PortDefinition): string {
     const lines = [`${port.label}: accepts ${describeAccepted(port)}${port.optional ? ' (optional)' : ''}`];
+    if (port.multiple) lines.push('Several links allowed: connect as many as you need');
     Object.entries(port.meaning ?? {}).forEach(([type, text]) => {
         if (text) lines.push(`• ${DATA_TYPES[type as PayloadType].name}: ${text}`);
     });
@@ -112,7 +113,9 @@ function Ports({ ports, side, types, connectable, oneOf }: {
                         title={title}
                         style={{
                             top: handleTop(i, ports.length),
-                            width: 12, height: 12,
+                            // An input taking several links is a pill (taller), a single one a dot
+                            width: 12, height: side === 'in' && port.multiple ? 24 : 12,
+                            ...(side === 'in' && port.multiple ? { borderRadius: 6 } : {}),
                             // Optional inputs are hollow (a ring of their colour(s))
                             background: hollow ? 'white' : portBackground(colors),
                             border: hollow ? `3px solid ${colors[0]}` : '2px solid white',

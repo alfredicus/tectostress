@@ -3,11 +3,11 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ReactFlow, ReactFlowProvider, Background, Controls, ControlButton, SelectionMode, useReactFlow, useNodesInitialized,
+    ReactFlow, ReactFlowProvider, Background, Controls, ControlButton, SelectionMode, useReactFlow,
     Connection, Edge, EdgeChange, NodeChange,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { AlertTriangle, Boxes, ChevronDown, ChevronRight, Download, ExternalLink, LogIn, Eraser, FilePlus, Magnet, Maximize2, FileX, Repeat, FolderOpen, Play, Printer, Save, SkipForward, Square, Tag, Trash2, Ungroup, X } from 'lucide-react';
+import { AlertTriangle, RotateCcw, Boxes, ChevronDown, ChevronRight, Download, ExternalLink, LogIn, Eraser, FilePlus, Magnet, Maximize2, FileX, Repeat, FolderOpen, Play, Printer, Save, SkipForward, Square, Tag, Trash2, Ungroup, X } from 'lucide-react';
 import appPackage from '../../../package.json';
 import stressPackage from '@alfredo-taboada/stress/package.json';
 import { DataFile } from '../DataFile';
@@ -30,6 +30,7 @@ import { CustomSections, orderFigures } from '../../workflow/blocks/reportBlock'
 import { groupViews, moveView, VIEW_ORDER_KEY } from '../../workflow/groupViews';
 import { blockColor, COMPARE_ITEMS, COMPARE_SETTINGS, compareItems, compareSettings, freeInversionColor, RESULT_COLORS, resultColors, resultLabel, summarizeResult } from '../../workflow/compare';
 import { cellCaption, COMPARE_STYLE, ownPlot, tableHtml } from './compareFigures';
+import { missingExampleFiles } from './exampleFiles';
 
 /**
  * Compare results (§14.6): the visualizations chosen on the block, in order; a visualization "for
@@ -54,7 +55,7 @@ function CompareView({ payloads, labels, colors, items: stored, settings, regist
                     <div className="compare-row-title">{item.label}</div>
                     <div className="compare-cells">
                         {results.map((r, k) => {
-                            const own = ownPlot(item.id, results, k, payloads[k], settings);
+                            const own = ownPlot(item.id, results, k, payloads[k], settings, payloads);
                             return (
                                 // The landscape adapts its squares: its cells share the row's width (no
                                 // horizontal scrollbar); the other views keep their own size
@@ -147,7 +148,7 @@ function CompareItemsEditor({ value, settings, onChange, onSettings }: {
     );
 }
 import {
-    addWorkflow, catalogue, CatalogueEntry, copyName, deleteWorkflow, readSaved, renameWorkflow, SavedWorkflow, workflowNameProblem,
+    addWorkflow, catalogue, CatalogueEntry, copyName, deleteWorkflow, moveEntry, readSaved, renameWorkflow, SavedWorkflow, updateWorkflow, workflowNameProblem,
 } from '../../workflow/workflowLibrary';
 import {
     describeGroup, forgetUnusedGroup, groupTooltip, libraryGroupsContaining, newGroupProblem, paletteGroups, removeFromLibrary,
@@ -159,7 +160,19 @@ const LIBRARY_KEY = 'tectostress-workflow-library';
 const RECENT_KEY = 'tectostress-workflow-recent';
 const COLLAPSED_KEY = 'tectostress-palette-collapsed';
 const SAVED_WORKFLOWS_KEY = 'tectostress-my-workflows';
+/** The My workflows entry the workflow being edited comes from (Save writes into it), and its last saved state */
+const SAVED_LINK_KEY = 'tectostress-workflow-saved-link';
+const OPENED_ENTRY_KEY = 'tectostress-workflow-opened-entry';
+type SavedLink = { id: string; baseline: string };
+const readSavedLink = (): SavedLink | null => {
+    try {
+        const l = JSON.parse(browserStorage.getItem(SAVED_LINK_KEY) || 'null');
+        return l && typeof l.id === 'string' && typeof l.baseline === 'string' ? l : null;
+    } catch { return null; }
+};
 const HIDDEN_BUILTINS_KEY = 'tectostress-hidden-builtin-workflows';
+/** Order of the predefined workflows chosen by the user (ids) */
+const WORKFLOW_ORDER_KEY = 'tectostress-workflow-order';
 const EDITOR_HEIGHT_KEY = 'tectostress-workflow-editor-height';
 /** Editor height by default: the screen, not less than 540 px */
 const DEFAULT_EDITOR_HEIGHT = 'max(540px, calc(100vh - 230px))';
@@ -532,6 +545,10 @@ function TypeLegend() {
             <span className="flex items-center gap-1">{dot([DATA_TYPES.Dataset.color, DATA_TYPES.InversionResult.color])} Input taking either</span>
             <span className="flex items-center gap-1">{dot([DATA_TYPES.any.color])} {DATA_TYPES.any.name}</span>
             <span className="flex items-center gap-1" title={DATA_TYPES.Figure.meaning}>{dot([DATA_TYPES.Figure.color])} {DATA_TYPES.Figure.name}</span>
+            <span className="flex items-center gap-1" title="An input drawn as a pill (taller than a dot) takes several links">
+                <span className="inline-block w-1.5 h-3 rounded-full bg-gray-500" />
+                Several links
+            </span>
             <span className="w-px h-3 bg-gray-300" />
             {Object.values(BLOCK_FAMILIES).map(f => (
                 <span key={f.name} className="font-semibold uppercase tracking-wide" style={{ color: f.color }}
@@ -558,7 +575,7 @@ function InputsInfo({ node, def, workflow, registry }: {
                             <div className="flex items-center gap-1.5">
                                 <span className="inline-block w-2.5 h-2.5 rounded-full shrink-0" style={{ background: portBackground(inputColors(p)) }} />
                                 <span className="font-medium text-gray-700">{p.label}</span>
-                                <span className="text-gray-400">accepts {describeAccepted(p)}</span>
+                                <span className="text-gray-400">accepts {describeAccepted(p)}{p.multiple ? ' · several links' : ''}</span>
                             </div>
                             {received.length === 0 && <div className="ml-4 text-gray-400">Not connected</div>}
                             {received.map(t => (
@@ -643,9 +660,11 @@ function ReportPanel({ payload, labelOf }: { payload: ReportPayload; labelOf: (b
 
 interface Props {
     files: DataFile[];
+    /** Adds files to the Data tab (example files a built-in workflow was made on) */
+    onLoadFiles?: (files: DataFile[]) => void;
 }
 
-const WorkflowEditor: React.FC<Props> = ({ files }) => {
+const WorkflowEditor: React.FC<Props> = ({ files, onLoadFiles }) => {
     const baseRegistry = useMemo(createDefaultRegistry, []);
     const [library, setLibrary] = useState<CompositeDefinition[]>(loadLibrary);
     const env = useMemo<WorkflowEnvironment>(() => ({
@@ -712,11 +731,31 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
     });
     useEffect(() => { try { browserStorage.setItem(SAVED_WORKFLOWS_KEY, JSON.stringify(savedWorkflows)); } catch { /* storage unavailable */ } }, [savedWorkflows]);
     useEffect(() => { try { browserStorage.setItem(HIDDEN_BUILTINS_KEY, JSON.stringify(hiddenBuiltIns)); } catch { /* storage unavailable */ } }, [hiddenBuiltIns]);
-    const workflowEntries = useMemo(() => catalogue(PREDEFINED_WORKFLOWS, savedWorkflows, hiddenBuiltIns), [savedWorkflows, hiddenBuiltIns]);
+    const [workflowOrder, setWorkflowOrder] = useState<string[]>(() => {
+        try { const o = JSON.parse(browserStorage.getItem(WORKFLOW_ORDER_KEY) || '[]'); return Array.isArray(o) ? o.filter(x => typeof x === 'string') : []; } catch { return []; }
+    });
+    useEffect(() => { try { browserStorage.setItem(WORKFLOW_ORDER_KEY, JSON.stringify(workflowOrder)); } catch { /* storage unavailable */ } }, [workflowOrder]);
+    const workflowEntries = useMemo(() => catalogue(PREDEFINED_WORKFLOWS, savedWorkflows, hiddenBuiltIns, workflowOrder), [savedWorkflows, hiddenBuiltIns, workflowOrder]);
     const [organizing, setOrganizing] = useState(false);
     const [saveDraft, setSaveDraft] = useState({ name: '', description: '' });
     const [editingEntry, setEditingEntry] = useState<{ id: string; name: string; description: string } | null>(null);
     const [deletingEntry, setDeletingEntry] = useState<string | null>(null);
+
+    // ---- Save / Save as: the workflow being edited, kept in My workflows ----------------------
+    const [savedLink, setSavedLink] = useState<SavedLink | null>(readSavedLink);
+    useEffect(() => {
+        try { savedLink ? browserStorage.setItem(SAVED_LINK_KEY, JSON.stringify(savedLink)) : browserStorage.removeItem(SAVED_LINK_KEY); } catch { /* storage unavailable */ }
+    }, [savedLink]);
+    /** The entry Save writes into (none: the workflow was never saved, or its entry was deleted) */
+    const linkedEntry = savedLink ? savedWorkflows.find(s => s.id === savedLink.id) ?? null : null;
+    const currentJson = useMemo(() => serializeWorkflow(workflow), [workflow]);
+    const modified = linkedEntry ? currentJson !== savedLink!.baseline : workflow.nodes.length > 0;
+    const [savingAs, setSavingAs] = useState<{ name: string; description: string } | null>(null);
+    /** The predefined workflow opened (built-in or mine), shown in the list while it is edited */
+    const [openedEntry, setOpenedEntry] = useState<string | null>(() => { try { return browserStorage.getItem(OPENED_ENTRY_KEY); } catch { return null; } });
+    useEffect(() => {
+        try { openedEntry ? browserStorage.setItem(OPENED_ENTRY_KEY, openedEntry) : browserStorage.removeItem(OPENED_ENTRY_KEY); } catch { /* storage unavailable */ }
+    }, [openedEntry]);
 
     /**
      * Shift held: dragging on the canvas draws a selection rectangle instead of moving the view.
@@ -762,7 +801,7 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
     const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
     const [bottomTab, setBottomTab] = useState<'result' | 'tagged'>('result');
     const [message, setMessage] = useState<{ kind: 'error' | 'info'; text: string } | null>(null);
-    const [pendingReplace, setPendingReplace] = useState<{ workflow: Workflow; label: string } | null>(null);
+    const [pendingReplace, setPendingReplace] = useState<{ workflow: Workflow; label: string; savedId?: string; entryId?: string } | null>(null);
 
     // Groups opened to look inside (§13.1): ids from the top, each local to the level above.
     // Inside, the structure is read-only; inner blocks are selected with their own (local) id.
@@ -918,7 +957,11 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
         setSelectedEdgeId(null);
     }, [registry, files, workflow.nodes, workflow.composites, library, snap]);
 
-    const replaceWorkflow = useCallback((next: Workflow) => {
+    /**
+     * `savedId`: the My workflows entry `next` comes from (Save then writes into it); `entryId`: the
+     * predefined workflow opened (built-in or mine), shown in the list
+     */
+    const replaceWorkflow = useCallback((next: Workflow, savedId?: string, entryId: string | undefined = savedId) => {
         // The workflow replaced is kept in Recent workflows (§15.2.4)
         const current = latestRef.current;
         if (current.nodes.length) {
@@ -928,6 +971,9 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
             }));
         }
         setWorkflow(next);
+        setSavedLink(savedId ? { id: savedId, baseline: serializeWorkflow(next) } : null);
+        setOpenedEntry(entryId ?? null);
+        setSavingAs(null);
         setReport(null);
         lastRunRef.current = undefined;
         selectOnly(null);
@@ -939,16 +985,33 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
     }, []);
 
     // Fit a newly opened workflow once its blocks have been measured (fitting earlier, before they
-    // have a size, zooms out to a speck)
-    const fitPending = useRef(false);
-    const nodesInitialized = useNodesInitialized();
+    // have a size, zooms out to a speck). The blocks' sizes are read from React Flow until every
+    // block of the canvas has one: its "nodes initialized" signal is not always refreshed when a
+    // workflow replaces another sharing some of its blocks (e.g. 1 phase → 3 phases).
+    const fitPending = useRef(true);   // the workflow restored at startup too
+    const { getInternalNode } = useReactFlow();
     useEffect(() => {
-        if (fitPending.current && nodesInitialized && canvasNodeCount) {
-            fitPending.current = false;
-            fitView({ padding: 0.2 });
-        }
+        if (!fitPending.current || !canvasNodeCount) return;
+        fitPending.current = false;
+        const expected = (opened ? opened.def.nodes : workflow.nodes).map(n => n.id);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let done = false;
+        let tries = 0;
+        const attempt = () => {
+            const measured = (id: string) => { const m = getInternalNode(id)?.measured; return !!(m?.width && m?.height); };
+            // Every block measured (or, after a second, whatever is there)
+            if (expected.every(measured) || ++tries > 20) {
+                done = true;
+                fitView({ padding: 0.2, duration: 200 });
+                return;
+            }
+            timer = setTimeout(attempt, 50);
+        };
+        timer = setTimeout(attempt, 50);
+        // Interrupted before fitting (the canvas changed again): still to do
+        return () => { if (!done) { clearTimeout(timer); fitPending.current = true; } };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [nodesInitialized, canvasNodeCount, openPath, fitView]);
+    }, [canvasNodeCount, openPath, fitView, getInternalNode, workflow]);
 
     /** Look inside a group or loop shown on the canvas (§13.1) */
     const openGroup = useCallback((id: string) => {
@@ -987,9 +1050,9 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
         return () => window.removeEventListener('keydown', onKey);
     }, [openPath.length, closeTo]);
 
-    const askReplace = (next: Workflow, label: string) => {
-        if (workflow.nodes.length === 0) replaceWorkflow(next);
-        else setPendingReplace({ workflow: next, label });
+    const askReplace = (next: Workflow, label: string, savedId?: string, entryId: string | undefined = savedId) => {
+        if (workflow.nodes.length === 0) replaceWorkflow(next, savedId, entryId);
+        else setPendingReplace({ workflow: next, label, savedId, entryId });
     };
 
     // "Make a loop" (§12.1): what the selection allows, and the user's choices
@@ -1290,8 +1353,14 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
     }, [addBlock, screenToFlowPosition]);
 
     // ---- Run -----------------------------------------------------------------------------
-    const run = useCallback(async (targetNodeId?: string) => {
+    /** `force`: recompute every block, even those up to date (stored results forgotten first) */
+    const run = useCallback(async (targetNodeId?: string, force = false) => {
         if (errors.length || runningRef.current) return;
+        if (force) {
+            cacheRef.current.clear();
+            lastRunRef.current = undefined;
+            setCacheVersion(v => v + 1);
+        }
         const controller = new AbortController();
         abortRef.current = controller;
         runningRef.current = true;
@@ -1380,8 +1449,18 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
         const template = PREDEFINED_WORKFLOWS.find(t => t.id === id);
         if (template) {
             const wf = instantiateTemplate(template);
+            if (template.ownFiles) {
+                // Its own files: the examples it was made on, loaded into the Data tab when missing
+                const refs = wf.nodes.filter(n => n.type === 'data').flatMap(n => n.scientificParams.files ?? []);
+                const { load, unknown } = missingExampleFiles(refs, files);
+                if (load.length) onLoadFiles?.(load);
+                askReplace(wf, `the template “${template.name}”`, undefined, template.id);
+                if (unknown.length) setMessage({ kind: 'error', text: `Load these files in the Data tab: ${unknown.join(', ')}` });
+                else if (load.length) setMessage({ kind: 'info', text: `Example files loaded in the Data tab: ${load.map(f => f.name.split(' ')[0]).join(', ')}` });
+                return;
+            }
             wf.nodes.forEach(n => { if (n.type === 'data') n.scientificParams.files = files.map(fileRef); });
-            askReplace(wf, `the template “${template.name}”`);
+            askReplace(wf, `the template “${template.name}”`, undefined, template.id);
             return;
         }
         const saved = savedWorkflows.find(s => s.id === id);
@@ -1389,7 +1468,7 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
         try {
             // A workflow of the user keeps its own Data files (as a file loaded with Load)
             const { workflow: wf } = parseWorkflow(saved.json, registry);
-            askReplace({ ...wf, name: saved.name, description: saved.description }, `“${saved.name}” from My workflows`);
+            askReplace({ ...wf, name: saved.name, description: saved.description }, `“${saved.name}” from My workflows`, saved.id);
         } catch (e) {
             setMessage({ kind: 'error', text: e instanceof Error ? e.message : String(e) });
         }
@@ -1408,6 +1487,47 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
         setMessage({ kind: 'info', text: `“${saveDraft.name.trim()}” added to the predefined workflows (My workflows)` });
         setSaveDraft({ name: '', description: '' });
     };
+    /** Save: into the My workflows entry it comes from; a workflow never saved asks a name (Save as) */
+    const saveWorkflow = () => {
+        if (workflow.nodes.length === 0) return;
+        if (!linkedEntry) { startSaveAs(); return; }
+        const description = workflow.description?.trim() || linkedEntry.description;
+        const problem = workflowNameProblem(workflow.name, description, workflowEntries, linkedEntry.id);
+        if (problem) { setMessage({ kind: 'error', text: `Not saved: ${problem}` }); return; }
+        const json = serializeWorkflow(workflow);
+        setSavedWorkflows(list => updateWorkflow(list, linkedEntry.id, json, workflow.name, description));
+        setSavedLink({ id: linkedEntry.id, baseline: json });
+        setMessage({ kind: 'info', text: `“${workflow.name.trim()}” saved (My workflows)` });
+    };
+    /** Save as: a new entry of My workflows, under a new name; the workflow then edits that entry */
+    const startSaveAs = () => {
+        const name = workflowEntries.some(e => e.name.trim().toLowerCase() === workflow.name.trim().toLowerCase())
+            ? copyName(workflow.name.trim(), workflowEntries) : workflow.name.trim();
+        setSavingAs({ name, description: workflow.description ?? linkedEntry?.description ?? '' });
+    };
+    const confirmSaveAs = () => {
+        if (!savingAs || workflow.nodes.length === 0 || workflowNameProblem(savingAs.name, savingAs.description, workflowEntries)) return;
+        const named = { ...workflow, name: savingAs.name.trim().replace(/\s+/g, ' '), description: savingAs.description.trim().replace(/\s+/g, ' ') };
+        const json = serializeWorkflow(named);
+        const id = uid();
+        setSavedWorkflows(list => addWorkflow(list, json, named.name, named.description, () => id));
+        setWorkflow(named);
+        setSavedLink({ id: `my-${id}`, baseline: json });
+        setOpenedEntry(`my-${id}`);
+        setSavingAs(null);
+        setMessage({ kind: 'info', text: `“${named.name}” saved (My workflows)` });
+    };
+    // Ctrl/Cmd+S: Save
+    const saveRef = useRef(saveWorkflow);
+    saveRef.current = saveWorkflow;
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => {
+            if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); saveRef.current(); }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, []);
+
     const duplicateEntry = (entry: CatalogueEntry) => {
         const json = entryJson(entry);
         if (!json) return;
@@ -1709,6 +1829,21 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
                     onChange={e => setWorkflow(wf => ({ ...wf, name: e.target.value }))}
                     aria-label="Workflow name"
                 />
+                <button className={button} onClick={saveWorkflow} disabled={running || workflow.nodes.length === 0}
+                    title={linkedEntry
+                        ? `Save the changes into “${linkedEntry.name}” (My workflows) · Ctrl/Cmd+S`
+                        : 'Save in My workflows (asks a name and a description) · Ctrl/Cmd+S'}>
+                    <Save className="w-4 h-4" /> Save{modified && workflow.nodes.length > 0 ? <span className="text-amber-600" title="Changes not saved">●</span> : null}
+                </button>
+                <button className={button} onClick={startSaveAs} disabled={running || workflow.nodes.length === 0}
+                    title="Save a copy in My workflows under a new name; you then edit the copy">
+                    <Save className="w-4 h-4" /> Save as…
+                </button>
+                {linkedEntry && (
+                    <span className="text-xs text-gray-500" title="The My workflows entry this workflow is saved in">
+                        {modified ? 'modified' : 'saved'} · My workflows
+                    </span>
+                )}
                 <button className={button} onClick={() => askReplace(emptyWorkflow(), 'an empty workflow')} disabled={running}>
                     <FilePlus className="w-4 h-4" /> New
                 </button>
@@ -1723,8 +1858,11 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
                     <Maximize2 className="w-4 h-4" /> Fit
                 </button>
                 <select
-                    className="border rounded px-2 py-1.5 text-sm bg-white" value="" disabled={running}
-                    onChange={e => { fromTemplate(e.target.value); e.target.value = ''; }}
+                    className="border rounded px-2 py-1.5 text-sm bg-white max-w-[16rem]" disabled={running}
+                    // The predefined workflow opened stays shown while it is edited
+                    value={openedEntry && workflowEntries.some(e => e.id === openedEntry && !e.hidden) ? openedEntry : ''}
+                    title={openedEntry ? `Opened: ${workflowEntries.find(e => e.id === openedEntry)?.name ?? ''}` : 'Open a predefined workflow'}
+                    onChange={e => fromTemplate(e.target.value)}
                 >
                     <option value="">Predefined workflows…</option>
                     <optgroup label="Built-in">
@@ -1772,14 +1910,40 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
                 ) : (
                     <button
                         className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded text-sm text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40"
-                        onClick={() => run()} disabled={errors.length > 0 || workflow.nodes.length === 0}
-                        title={errors.length ? 'Fix the problems listed below first' : 'Run every block that is not up to date'}
+                        onClick={e => run(undefined, e.shiftKey)} disabled={errors.length > 0 || workflow.nodes.length === 0}
+                        title={errors.length ? 'Fix the problems listed below first' : 'Run every block that is not up to date (Shift+click: re-run everything)'}
                     >
                         <Play className="w-4 h-4" /> Run
                     </button>
                 )}
+                {!running && (
+                    <button className={button} onClick={() => run(undefined, true)} disabled={errors.length > 0 || workflow.nodes.length === 0}
+                        title="Run every block again, even those up to date (e.g. a new random draw for Monte Carlo inversions)">
+                        <RotateCcw className="w-4 h-4" /> Re-run all
+                    </button>
+                )}
             </div>
 
+            {savingAs && (
+                <div className="p-2 rounded border bg-white text-sm space-y-1.5">
+                    <div className="font-medium">Save as (My workflows)</div>
+                    <div className="flex flex-wrap gap-2">
+                        <input className="border rounded px-2 py-1 w-64" placeholder="Name (unique)" value={savingAs.name} autoFocus
+                            onChange={e => setSavingAs(d => d && ({ ...d, name: e.target.value }))}
+                            onKeyDown={e => { if (e.key === 'Enter') confirmSaveAs(); if (e.key === 'Escape') setSavingAs(null); }} />
+                        <input className="border rounded px-2 py-1 flex-1 min-w-[16rem]" placeholder="Description: what it does, on which data" value={savingAs.description}
+                            onChange={e => setSavingAs(d => d && ({ ...d, description: e.target.value }))}
+                            onKeyDown={e => { if (e.key === 'Enter') confirmSaveAs(); if (e.key === 'Escape') setSavingAs(null); }} />
+                        <button className={button} onClick={confirmSaveAs} disabled={!!workflowNameProblem(savingAs.name, savingAs.description, workflowEntries)}>
+                            <Save className="w-4 h-4" /> Save
+                        </button>
+                        <button className={button} onClick={() => setSavingAs(null)}>Cancel</button>
+                    </div>
+                    {workflowNameProblem(savingAs.name, savingAs.description, workflowEntries) &&
+                        <p className="text-xs text-amber-700">{workflowNameProblem(savingAs.name, savingAs.description, workflowEntries)}</p>}
+                    <p className="text-xs text-gray-500">Kept in this browser (Predefined workflows › My workflows), with its groups and Data files. Save then writes into it.</p>
+                </div>
+            )}
             {organizing && (
                 <div className="p-3 rounded border bg-white text-sm space-y-3">
                     <div className="flex items-center justify-between">
@@ -1839,6 +2003,16 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
                                             onClick={() => { setSavedWorkflows(list => deleteWorkflow(list, entry.id)); setDeletingEntry(null); }}>Delete</button>
                                         <button className={button} onClick={() => setDeletingEntry(null)}>Cancel</button>
                                     </>) : (<>
+                                        {(() => {
+                                            const group = workflowEntries.filter(e => e.builtIn === entry.builtIn);
+                                            const k = group.findIndex(e => e.id === entry.id);
+                                            return (<>
+                                                <button className="px-1 text-gray-500 hover:text-gray-900 disabled:opacity-30" disabled={k === 0} title="Move up"
+                                                    onClick={() => setWorkflowOrder(moveEntry(workflowEntries, entry.id, -1))}>↑</button>
+                                                <button className="px-1 text-gray-500 hover:text-gray-900 disabled:opacity-30" disabled={k === group.length - 1} title="Move down"
+                                                    onClick={() => setWorkflowOrder(moveEntry(workflowEntries, entry.id, 1))}>↓</button>
+                                            </>);
+                                        })()}
                                         <button className={button} disabled={running || entry.hidden} onClick={() => fromTemplate(entry.id)}>Open</button>
                                         <button className={button} onClick={() => duplicateEntry(entry)} title="A copy in My workflows, which you can rename and change">Duplicate</button>
                                         {entry.builtIn ? (
@@ -1864,7 +2038,7 @@ const WorkflowEditor: React.FC<Props> = ({ files }) => {
                         Replace the current workflow with {pendingReplace.label}?
                         The current one will be kept in Recent workflows.
                     </span>
-                    <button className={button} onClick={() => replaceWorkflow(pendingReplace.workflow)}>Replace</button>
+                    <button className={button} onClick={() => replaceWorkflow(pendingReplace.workflow, pendingReplace.savedId, pendingReplace.entryId)}>Replace</button>
                     <button className={button} onClick={() => setPendingReplace(null)}>Cancel</button>
                 </div>
             )}

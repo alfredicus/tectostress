@@ -806,6 +806,15 @@ procedure:
   date: its data changed"**, and must be examined and accepted again; their previous acceptance
   stays in the history.
 
+**Andersonian landscape** *(10 Dec)*: view `view.andersonian`, also an item of Compare results
+(⚙: shared colour scale, solution, least misfit). The mean misfit of the data for every stress state
+with one principal axis vertical, over two numbers: **R′** (Delvaux et al., 1997), 0–3, R′ = R for
+normal faulting (σ1 vertical), 2 − R for strike-slip (σ2 vertical), 2 + R for thrust faulting (σ3
+vertical), continuous at 1 and 2; and the **SHmax azimuth**, 0–180° from North, clockwise. Grid 60 ×
+36 cells; with "Data fitted" the mean of the best data, as the inversion. ○ least misfit, ● the
+inversion's solution (from its axis closest to the vertical; hollow when that axis is more than 20°
+from it). Several phases show as several minima.
+
 ### 14.7 Exploring alternatives
 - **Within one workflow**: alternative branches (e.g. two misfit criteria) may sit side by side on
   the canvas to be compared; each runs with *Run to here*, independently (14.3); a branch is parked
@@ -815,6 +824,15 @@ procedure:
   Nov)*: in the Predefined workflows list, *Organize…* adds the current workflow (unique name,
   required description), renames, duplicates and deletes the user's workflows (kept in this
   browser); built-in workflows can be duplicated (the copy is the user's) or hidden, not changed.
+  Each group (built-in, mine) can be ordered with ↑ ↓ (kept in this browser). **Save / Save as**
+  *(10 Dec)*: a workflow opened from My workflows, or saved there, is linked to its entry: **Save**
+  (Ctrl/Cmd+S) writes the changes into it (● marks unsaved changes); **Save as…** creates a new
+  entry under a new name and the workflow then edits it. A workflow never saved asks a name on Save.
+  The list keeps showing the predefined workflow opened while it is edited. Built-in **1 phase,
+  2 phases, 3 phases** (made in the app, 10 Dec): each phase an inversion fitting its best 20 data,
+  its Not fitted output feeding the next phase (ANGLE criterion), every phase in one Compare
+  results; they keep their own Data files (synthetic C-a, E-a, S-a), loaded into the Data tab when
+  missing (only if the content is the very one the workflow was made on).
   Later: **comparing results across workflows**, not only across branches. Files remain the way to
   share and archive. **[DECIDED]**
 - A report states which workflow (name and version) and which scope produced it.

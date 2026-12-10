@@ -124,6 +124,8 @@ export const VIEW_BLOCKS: BlockDefinition[] = [
     view('view.misfit-histogram', 'Misfit histogram', 'result', 'misfitHistogram', 'Angular misfit of each datum'),
     view('view.mohr', 'Mohr diagram', 'result', 'mohr', 'Mohr circles of the solution'),
     view('view.landscape', 'Misfit landscape', 'result', 'landscape', 'Misfit around the solution'),
+    view('view.andersonian', 'Andersonian landscape', 'result', 'andersonian',
+        'Misfit over R′ (0–3: normal, strike-slip, thrust faulting) and the SHmax azimuth, one principal axis vertical'),
     view('view.mcmc-stats', 'MCMC statistics', 'result', 'mcmcStats', 'Posterior statistics of MCMC / Monte Carlo methods'),
 ];
 

@@ -31,7 +31,7 @@ const noErrors = (wf: Workflow) =>
 
 /** The first predefined workflow: Data → Inversion 1 → Misfit filter → Inversion 2 → Dashboard, + tagged outliers */
 function template(files = synthetic2Files()): Workflow {
-    const wf = instantiateTemplate(PREDEFINED_WORKFLOWS[0]);
+    const wf = instantiateTemplate(PREDEFINED_WORKFLOWS.find(t => t.id === 'misfit-reinversion')!);
     wf.nodes.forEach(n => {
         if (n.type === 'data') n.scientificParams.files = files.map(fileRef);
         if (n.type === 'inversion') Object.assign(n.scientificParams, FAST_INVERSION);

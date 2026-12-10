@@ -9,6 +9,7 @@ import RoseDiagramComponent from '../Rose/RoseDiagramComponent';
 import HistogramComponent from '../Histo/HistogramComponent';
 import MisfitHistogramComponent from '../Histo/MisfitHistogramComponent';
 import InversionMohrComponent from '../Mohr/InversionMohrComponent';
+import { andersonianSvg } from './andersonianSvg';
 import ParameterSpaceLandscapeComponent from '../ParameterSpace/ParameterSpaceLandscapeComponent';
 import MCMCStatsComponent from '../MCMCStats/MCMCStatsComponent';
 import {
@@ -129,6 +130,21 @@ function MohrView({ payload, grouped }: { payload: InversionResultPayload; group
     return <InversionMohrComponent solution={payload.solution} data={data} groupByDatum={groups} groupStyles={grouped ? POPULATION_STYLE : undefined} dashedData={dashed} />;
 }
 
+/** Andersonian misfit landscape (R′, SHmax) of a result */
+function AndersonianView({ payload }: { payload: InversionResultPayload }) {
+    const svg = useMemo(() => andersonianSvg(payload), [payload]);
+    return (
+        <div>
+            <div dangerouslySetInnerHTML={{ __html: svg }} />
+            <p className="text-xs text-gray-500 max-w-[430px]">
+                Mean misfit of the data for every stress state with one principal axis vertical: R′ = R (normal faulting,
+                σ1 vertical), 2 − R (strike-slip, σ2 vertical), 2 + R (thrust faulting, σ3 vertical) (Delvaux et al., 1997).
+                ○ least misfit · ● solution of the inversion (hollow when its axis is more than 20° from the vertical).
+            </p>
+        </div>
+    );
+}
+
 /** Short description of a payload, for blocks that are not views */
 export function PayloadSummary({ payload }: { payload: Payload }) {
     if (payload.type === 'Report') {
@@ -235,6 +251,8 @@ function renderView(viewType: string, received: DataPayload, show: ShowPopulatio
             return payload.solution.analysis
                 ? <MohrView key={key} payload={payload} grouped={grouped} />
                 : null;
+        case 'view.andersonian':
+            return <AndersonianView key={key} payload={payload as InversionResultPayload} />;
         case 'view.landscape':
             return <ParameterSpaceLandscapeComponent key={key} data={payload.run.data} engine={payload.run.engine}
                 solution={payload.solution} misfitCriterion={payload.solution.misfitCriterion ?? 'ANGLE'} autoCompute={auto} />;

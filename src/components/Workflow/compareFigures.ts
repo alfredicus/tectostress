@@ -9,6 +9,7 @@ import {
 } from '../../workflow/compare';
 import { isLeftOut } from '../../workflow/populations';
 import { normalFromRow } from '../Sphere/SphereComponent';
+import { andersonianSvg, resultGrid } from './andersonianSvg';
 import { groupOf, TYPE_COLORS, typeColor, typeLabel } from '../Mohr/dataTypeColors';
 
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
@@ -220,13 +221,25 @@ export const tableHtml = (id: string, results: ResultSummary[], stored?: unknown
     id === 'table' ? summaryTableHtml(results, compareSettings(stored, 'table')) : anglesTableHtml(results, compareSettings(stored, 'angles'));
 
 /** The plot of an item computed here (axes, misfit, Mohr) for one result; null for the palette's views */
-export function ownPlot(item: string, results: ResultSummary[], k: number, payload: InversionResultPayload, stored?: unknown): string | null {
+export function ownPlot(item: string, results: ResultSummary[], k: number, payload: InversionResultPayload, stored?: unknown,
+    /** Every result of the row (shared scales) */
+    rowPayloads?: InversionResultPayload[]): string | null {
     const result = results[k];
     const set = compareSettings(stored, item);
     switch (item) {
         case 'axes': return axesStereonetSvg(result, result.color, set);
         case 'misfit': return misfitHistogramSvg(result, result.color, sharedHistogramScale(results, set), set);
         case 'mohr': return mohrSvg(result, payload, result.color, set);
+        case 'andersonian': {
+            const grid = resultGrid(payload);
+            // A shared scale: from every result of the row with the same misfit criterion (ANGLE in
+            // degrees and DOT in 0–1 cannot share one: the DOT maps would be all blue)
+            const range = set.shared && rowPayloads && grid
+                ? rowPayloads.map(resultGrid).filter((g): g is NonNullable<typeof g> => !!g && g.unit === grid.unit)
+                    .reduce<[number, number]>((r, g) => [Math.min(r[0], g.min), Math.max(r[1], g.max)], [Infinity, -Infinity])
+                : undefined;
+            return andersonianSvg(payload, grid, { range: range && Number.isFinite(range[0]) ? range : undefined, solution: !!set.solution, best: !!set.best });
+        }
     }
     return null;
 }
@@ -249,7 +262,7 @@ export function compareHtml(
     const parts = items.map(item => {
         if (item.scope === 'all') return tableHtml(item.id, results, settings);
         const cells = results.map((r, k) => {
-            const plot = ownPlot(item.id, results, k, payloads[k], settings) ?? viewCells[item.id]?.[k] ?? '<p class="muted">Not available.</p>';
+            const plot = ownPlot(item.id, results, k, payloads[k], settings, payloads) ?? viewCells[item.id]?.[k] ?? '<p class="muted">Not available.</p>';
             return `<figure class="compare-cell">${plot}<figcaption>${cellCaption(r, k)}</figcaption></figure>`;
         }).join('');
         return `<div class="compare-row"><div class="compare-row-title">${esc(item.label)}</div><div class="compare-cells">${cells}</div></div>`;

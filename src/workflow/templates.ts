@@ -5,13 +5,22 @@ import { Workflow, WorkflowNode } from './types';
 import { WORKFLOW_SCHEMA_VERSION } from './persistence';
 import { createDefaultRegistry } from './blocks';
 import { LOOP_COLLECTED, loopOptions, makeLoop } from './composite';
+import { ONE_PHASE, THREE_PHASES, TWO_PHASES } from './phaseWorkflows';
 
 export interface WorkflowTemplate {
     id: string;
     name: string;
     description: string;
     workflow: Workflow;
+    /**
+     * The workflow keeps its own Data files (examples of the Data tab, loaded when missing);
+     * otherwise its Data blocks take the files of the Data tab
+     */
+    ownFiles?: boolean;
 }
+
+const phaseTemplate = (id: string, workflow: Workflow): WorkflowTemplate =>
+    ({ id, name: workflow.name, description: workflow.description!, workflow, ownFiles: true });
 
 /**
  * The target workflow of §7: invert, drop the data the solution fits badly, invert again.
@@ -94,6 +103,9 @@ function phaseSeparation(): Workflow {
 }
 
 export const PREDEFINED_WORKFLOWS: WorkflowTemplate[] = [
+    phaseTemplate('one-phase', ONE_PHASE),
+    phaseTemplate('two-phases', TWO_PHASES),
+    phaseTemplate('three-phases', THREE_PHASES),
     {
         id: 'misfit-reinversion',
         name: MISFIT_REINVERSION.name,

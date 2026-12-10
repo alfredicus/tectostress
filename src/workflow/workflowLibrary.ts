@@ -26,12 +26,28 @@ export interface CatalogueEntry {
 const normalised = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
 export const tidy = (s: string) => s.trim().replace(/\s+/g, ' ');
 
-/** Every predefined workflow: built-in first, then the user's (hidden ones flagged) */
-export function catalogue(builtIn: WorkflowTemplate[], saved: SavedWorkflow[], hidden: string[]): CatalogueEntry[] {
+/**
+ * Every predefined workflow: built-in first, then the user's (hidden ones flagged), each group in
+ * the order chosen by the user (`order`: ids; entries not in it follow, in their own order)
+ */
+export function catalogue(builtIn: WorkflowTemplate[], saved: SavedWorkflow[], hidden: string[], order: string[] = []): CatalogueEntry[] {
+    const rank = (e: CatalogueEntry) => { const k = order.indexOf(e.id); return k < 0 ? Infinity : k; };
+    const sorted = (list: CatalogueEntry[]) => list.map((e, i) => ({ e, i })).sort((a, b) => rank(a.e) - rank(b.e) || a.i - b.i).map(x => x.e);
     return [
-        ...builtIn.map(t => ({ id: t.id, name: t.name, description: t.description, builtIn: true, hidden: hidden.includes(t.id) })),
-        ...saved.map(s => ({ id: s.id, name: s.name, description: s.description, builtIn: false, hidden: false })),
+        ...sorted(builtIn.map(t => ({ id: t.id, name: t.name, description: t.description, builtIn: true, hidden: hidden.includes(t.id) }))),
+        ...sorted(saved.map(s => ({ id: s.id, name: s.name, description: s.description, builtIn: false, hidden: false }))),
     ];
+}
+
+/** The order after moving entry `id` by `by` places (−1 up, +1 down) among the entries of its group */
+export function moveEntry(entries: CatalogueEntry[], id: string, by: number): string[] {
+    const entry = entries.find(e => e.id === id);
+    if (!entry) return entries.map(e => e.id);
+    const group = entries.filter(e => e.builtIn === entry.builtIn).map(e => e.id);
+    const k = group.indexOf(id), target = k + by;
+    if (target >= 0 && target < group.length) { group.splice(k, 1); group.splice(target, 0, id); }
+    const others = entries.filter(e => e.builtIn !== entry.builtIn).map(e => e.id);
+    return entry.builtIn ? [...group, ...others] : [...others, ...group];
 }
 
 /**
@@ -60,6 +76,13 @@ export function addWorkflow(saved: SavedWorkflow[], json: string, name: string, 
 
 export function renameWorkflow(saved: SavedWorkflow[], id: string, name: string, description: string): SavedWorkflow[] {
     return saved.map(s => s.id === id ? { ...s, name: tidy(name), description: tidy(description) } : s);
+}
+
+/** The library with entry `id` holding `json` (Save): its name and description follow the workflow's */
+export function updateWorkflow(saved: SavedWorkflow[], id: string, json: string, name: string, description: string): SavedWorkflow[] {
+    return saved.map(s => s.id === id
+        ? { ...s, json, name: tidy(name) || s.name, description: tidy(description) || s.description, savedAt: new Date().toISOString() }
+        : s);
 }
 
 export function deleteWorkflow(saved: SavedWorkflow[], id: string): SavedWorkflow[] {

@@ -474,7 +474,7 @@ const MainInterfaceContent = () => {
 
                         {/* Workflows: alongside the other tabs (doc/workflow-spec.md) */}
                         <div className="p-6" style={{ display: activeTab === workflow_name ? 'block' : 'none' }}>
-                            <WorkflowTab files={loadedFiles} />
+                            <WorkflowTab files={loadedFiles} onLoadFiles={fs => fs.forEach(handleFileLoaded)} />
                         </div>
 
                         <div style={{ display: activeTab === doc_name ? 'block' : 'none' }}>
